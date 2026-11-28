@@ -461,6 +461,7 @@ const jobNorm=s=>String(s||"").replace(/[\s　]/g,"").replace(/店$/,"");
 const jobGuessStore=hint=>{const h=jobNorm(hint);if(!h)return "";const hit=(stores||[]).find(s=>jobNorm(s.name)&&h.includes(jobNorm(s.name)));return hit?hit.id:""};
 const rcAreaOf=a=>{const an=(a&&a.answers)||{};if(an["勤務地"])return String(an["勤務地"]);if(an["area1"])return String(an["area1"]);const k=Object.keys(an).find(x=>x.includes("希望エリア"));return k?String(an[k]):""}; // v2.5.4 店舗・エリア
 let rcStatRows=null; // v2.5.4 集計CSV用
+let rcStatAll=false; // 2026-11-28 月別の採用状況と単価: true で全期間の月を表に出す
 const FEATURE_DEFAULTS={ // DB未設定時のフォールバック（v2.3までの動作と同じ）
  staff_admin:["CEO","HQ"],
  store_admin:["CEO","HQ"],
@@ -5853,10 +5854,11 @@ async function recruitView(){
  const yenCell=(c,i)=>i>=8&&c!=="−"?"¥"+(+c).toLocaleString("ja-JP"):c;
  h+=`<div class="card" style="margin-top:14px"><h3>📊 月別の採用状況と単価 <span class="muted" style="font-weight:400;font-size:11px">（${filtLabel}）</span></h3><div class="tblwrap"><table class="tbl" style="min-width:780px">
   <tr class="muted">${rcStatRows[0].map((c,i)=>`<td${i===0?' style="text-align:left"':""}>${c}</td>`).join("")}</tr>
-  ${rcStatRows.slice(1).slice(-6).map(r=>`<tr>${r.map((c,i)=>`<td${i===0?' style="text-align:left"':""}>${yenCell(c,i)}</td>`).join("")}</tr>`).join("")}
+  ${(rcStatAll?rcStatRows.slice(1):rcStatRows.slice(1).slice(-6)).map(r=>`<tr>${r.map((c,i)=>`<td${i===0?' style="text-align:left"':""}>${yenCell(c,i)}</td>`).join("")}</tr>`).join("")}
  </table></div>
+ ${months.length>6?`<p style="margin:8px 0 0"><span class="chip ${rcStatAll?"on":""}" id="rc-stat-all" style="font-size:12px">${rcStatAll?`全期間（${months.length}ヶ月）を表示中（タップで直近6ヶ月）`:`直近6ヶ月を表示中（タップで全期間${months.length}ヶ月）`}</span></p>`:""}
  <button class="btn sm sub" id="rc-statcsv" style="margin-top:8px">📄 この集計をCSVダウンロード</button>
- <p class="muted" style="margin-top:6px">表は直近6ヶ月・<b>CSVは${(rcFrom||rcTo)?"指定期間":"全期間"}（${months.length}ヶ月分）</b> ／ 絞り込みに連動して再計算 ／ 費用は同条件で入力した分のみ合計<br>面接率＝面接÷応募　<b>採用率＝採用÷面接</b>（面接した人のうち何人採用できたか）　<b>バックレ率＝バックレ÷応募</b>（バックレは面接に数えません）</p></div>`;
+ <p class="muted" style="margin-top:6px">表は上のボタンで直近6ヶ月と全期間を切り替え・<b>CSVは${(rcFrom||rcTo)?"指定期間":"全期間"}（${months.length}ヶ月分）</b> ／ 絞り込みに連動して再計算 ／ 費用は同条件で入力した分のみ合計<br>面接率＝面接÷応募　<b>採用率＝採用÷面接</b>（面接した人のうち何人採用できたか）　<b>バックレ率＝バックレ÷応募</b>（バックレは面接に数えません）</p></div>`;
  // 採用者の定着・離職
  const hiredAll=fAll.filter(a=>a.user_id||a.status==="retired"); // v2.5.4／v2.6.8
  if(hiredAll.length){
@@ -13325,6 +13327,7 @@ function bindPage(){
  if($("rc-csvgo"))$("rc-csvgo").onclick=runCsvIntake;
  if($("rc-csvcancel"))$("rc-csvcancel").onclick=()=>{csvRows=null;render()};
  if($("rc-statcsv"))$("rc-statcsv").onclick=exportStatsCsv;
+ if($("rc-stat-all"))$("rc-stat-all").onclick=()=>{rcStatAll=!rcStatAll;render()};
  if($("rc-csave"))$("rc-csave").onclick=saveRecruitCost;
  if($("rc-cedit-cancel"))$("rc-cedit-cancel").onclick=()=>{rcCostEdit=null;render()};
  document.querySelectorAll("[data-rccostedit]").forEach(el=>el.onclick=()=>{

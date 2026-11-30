@@ -1144,11 +1144,35 @@ async function doApply(){
 }
 
 // ===== 入社登録（招待リンクから本人が入力） =====
+// 2026-11-30 本人の確認（電話番号の下4桁）。合うまで、氏名・電話番号などは表示しない
+let joinPhone4="";
+function renderJoinVerify(info){
+ const wrong=info.reason==="wrong_phone";
+ joinPhone4="";
+ $("app").innerHTML=`<div class="loginwrap" style="padding:24px 20px"><h2 class="center" style="font-size:20px">🐔 鳥一代グループ</h2>
+  <p class="center muted">入社登録の前に、ご本人の確認をします</p>
+  ${wrong?`<div class="alert">番号が一致しません。もう一度ご確認ください${info.remaining!=null?`（あと${Number(info.remaining)}回）`:""}。</div>`:""}
+  <div class="card"><h3>応募のときの電話番号の下4桁</h3>
+   <input type="tel" inputmode="numeric" maxlength="4" autocomplete="off" id="j-p4" placeholder="例: 5678" style="font-size:24px;padding:16px;letter-spacing:6px;text-align:center;width:100%;box-sizing:border-box">
+   <button class="btn" id="j-p4btn" style="width:100%;margin-top:8px">確認して進む</button>
+   <p class="muted" style="margin:8px 0 0;font-size:12px">心当たりがないリンクの場合は、開いたまま入力せず、閉じてください。番号が分からないときは担当者にお知らせください。</p></div></div>`;
+ const go=()=>{
+  const v=$("j-p4").value.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)).replace(/\D/g,"");
+  if(v.length!==4){toast("数字4桁を入力してください",true);return}
+  joinPhone4=v;$("j-p4btn").disabled=true;renderJoin();
+ };
+ $("j-p4btn").onclick=go;
+ $("j-p4").onkeydown=e=>{if(e.key==="Enter")go()};
+}
 async function renderJoin(){
  document.getElementById("nav").style.display="none";
  document.body.classList.remove("withnav");
  $("app").innerHTML='<div class="spin">読み込み中...</div>';
- const {data:info,error}=await sb.rpc("get_invite_info",{p_token:inviteToken});
+ const {data:info,error}=await sb.rpc("get_invite_info",joinPhone4?{p_token:inviteToken,p_phone4:joinPhone4}:{p_token:inviteToken});
+ // 2026-11-30: 応募者への招待は、応募時の電話番号の下4桁を確かめてから中身を出す
+ if(!error&&info&&(info.reason==="need_phone"||info.reason==="wrong_phone")){renderJoinVerify(info);return}
+ if(!error&&info&&info.reason==="locked"){joinPhone4="";$("app").innerHTML=`<div class="loginwrap"><h2 class="center" style="font-size:20px">🐔 鳥一代グループ</h2>
+   <div class="alert">番号の間違いが続いたため、この招待リンクは使えなくなりました。担当者に、新しいリンクをお願いしてください。</div></div>`;return}
  if(error||!info||!info.ok){
   const msg=info&&info.reason==="used"?"この招待リンクは使用済みです":info&&info.reason==="expired"?"この招待リンクは期限切れです":"招待リンクが見つかりません";
   $("app").innerHTML=`<div class="loginwrap"><h2 class="center" style="font-size:20px">🐔 鳥一代グループ</h2>
@@ -1352,7 +1376,7 @@ function interviewText(a){
  const d=new Date(a.interview_at);
  const w="日月火水木金土"[d.getDay()];
  const when=`${d.getMonth()+1}月${d.getDate()}日(${w}) ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
- let t=`${a.name}さん\n\nこの度はご応募いただきありがとうございます。\n面接の日時が決まりましたのでご連絡いたします。\n\n【面接日時】${when}`;
+ let t=`この度はご応募いただきありがとうございます。\n面接の日時が決まりましたのでご連絡いたします。\n\n【面接日時】${when}`;
  // v2.6.51 対面のときは住所を、オンラインのときはURLを送る
  if(a.interview_mode==="onsite"){
   const p=ivPlaceOf(a.interview_place);
@@ -1390,7 +1414,7 @@ const ivPlaceOf=name=>ivPlaces().find(p=>p.name===name)||null;
 function altSlotsText(a,list){
  const when=v=>{const d=new Date(v);
   return `${d.getMonth()+1}月${d.getDate()}日(${"日月火水木金土"[d.getDay()]}) ${pad2(d.getHours())}:${pad2(d.getMinutes())}`};
- return `${a.name}さん\n\nこの度はご応募いただきありがとうございます。\n`
+ return `この度はご応募いただきありがとうございます。\n`
   +`いただいたご希望の日時が埋まってしまっており、大変申し訳ございません。\n`
   +`下記でしたらご案内できますので、ご都合のよいものをお知らせください。\n\n`
   +list.map((v,i)=>`${i+1}. ${when(v)}`).join("\n")
@@ -5888,7 +5912,8 @@ async function recruitView(){
  // 手動追加
  h+=`<div class="card"><h3>＋ 手動で追加（電話・紹介など）</h3>
   <input type="text" id="rc-aname" placeholder="氏名">
-  <input type="tel" inputmode="tel" id="rc-aphone" placeholder="電話番号">
+  <input type="tel" inputmode="tel" id="rc-aphone" placeholder="電話番号（入社手続きの本人確認に使います）">
+  <select class="inp" id="rc-astore" style="margin:6px 0 0">${(()=>{const list=can("recruit_all")?stores:((me&&me.stores)||[]);return (list.length===1?"":`<option value="">応募先の店舗を選んでください（必須）</option>`)+list.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")})()}</select>
   <div style="display:flex;gap:8px;margin-top:6px">
    <select class="inp" id="rc-aform" style="margin:0"><option value="al">アルバイト</option><option value="shain">社員</option></select>
    <select class="inp" id="rc-asrc" style="margin:0">${Object.entries(APPLICANT_SOURCE).filter(([k])=>k!=="form").map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select>
@@ -5923,12 +5948,36 @@ async function rcMarkFormSeen(id){ // v2.6.31 自分が開いた記録だけを�
  }catch(e){}
 }
 // v2.6.21 招待リンク（入社登録フォーム）をLINEで自動送信する。連携済みのときだけ動く
+// 2026-11-30 送る前に、連携中の LINE の名前と写真を見せて確かめる（違う人に入社の案内が届くのを防ぐ）
+async function rcConfirmLine(id,name){
+ const r=await lineFn({action:"applicant_profile",applicant_id:id});
+ if(r&&r.ok&&r.linked===false)return true; // 送り先が無い（このあと何も送らない）
+ return new Promise(resolve=>{
+  const ok=r&&r.ok&&r.display_name;
+  const at=r&&r.linked_at?new Date(r.linked_at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"";
+  const el=document.createElement("div");
+  el.id="rc-lineconfirm";
+  el.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+  el.innerHTML=`<div class="card" role="dialog" aria-modal="true" style="max-width:360px;width:100%;margin:0;text-align:center">
+   <h3 style="margin-top:0">送り先の LINE を確認</h3>
+   <p style="margin:0 0 8px">応募者: <b>${esc(name||"")}</b>さん</p>
+   ${ok&&r.picture_url?`<img src="${esc(r.picture_url)}" alt="" style="width:96px;height:96px;border-radius:50%;object-fit:cover">`:""}
+   ${ok?`<p style="margin:8px 0 0;font-size:18px">連携中の LINE: <b>${esc(r.display_name)}</b></p>`:`<div class="alert">LINE の名前を取得できませんでした。相手が分からないまま送らないでください。</div>`}
+   ${at?`<p class="muted" style="margin:4px 0 0;font-size:12px">連携した日時: ${esc(at)}</p>`:""}
+   <button class="btn" id="rc-lc-ok" style="width:100%;margin-top:12px">この人で間違いない。送る</button>
+   <button class="btn sub" id="rc-lc-no" style="width:100%;margin-top:6px">やめる</button></div>`;
+  document.body.appendChild(el);
+  const done=v=>{el.remove();resolve(v)};
+  el.querySelector("#rc-lc-ok").onclick=()=>done(true);
+  el.querySelector("#rc-lc-no").onclick=()=>done(false);
+ });
+}
 async function rcSendInviteLine(id){
  const {data:a}=await sb.from("applicants").select("id,name,line_user_id,invite_token").eq("id",id).maybeSingle();
  if(!a||!a.line_user_id||!a.invite_token)return false;
  const url=location.origin+location.pathname+"?invite="+a.invite_token;
  // v2.6.53 文面は設定画面から変えられるようにした（SQL未実行のうちは今までの文面のまま）
- let text=a.name+"さん\n\nこの度は面接にお越しいただきありがとうございました。\n採用が決まりましたので、下記より入社手続きのご登録をお願いいたします。\n\n"+url+"\n\nご不明な点があれば、このままご返信ください。";
+ let text="この度は面接にお越しいただきありがとうございました。\n採用が決まりましたので、下記より入社手続きのご登録をお願いいたします。\n\n"+url+"\n\nご不明な点があれば、このままご返信ください。";
  try{const {data:t}=await sb.rpc("join_invite_message",{p_applicant:id,p_url:url});if(t)text=t}catch(e){}
  const r=await lineFn({action:"push",applicant_id:id,text});
  if(!r.ok){toast("LINEに送れませんでした: "+(r.error||"不明"),true);return false}
@@ -5982,7 +6031,7 @@ async function ekiFn(body){
 async function rcShareInvite(a){
  if(!a||!a.invite_token){toast("先に招待リンクを発行してください",true);return}
  const url=location.origin+location.pathname+"?invite="+a.invite_token;
- const text=a.name+"さん\n\nこの度はご応募ありがとうございます。\n下記のリンクから入社の登録をお願いいたします。\n\n"+url;
+ const text="この度はご応募ありがとうございます。\n下記のリンクから入社の登録をお願いいたします。\n\n"+url;
  if(navigator.share){try{await navigator.share({title:"入社手続きのご案内",text})}catch(e){}return}
  copyText(text);toast("この端末では共有メニューが使えないため、文面をコピーしました");
 }
@@ -6408,6 +6457,7 @@ async function hireApplicant(){
  const sel=[...document.querySelectorAll(".chip[data-rchst].on")].map(c=>c.dataset.rchst);
  $("rc-hire").disabled=true;
  const ha=rcList.find(x=>x.id===rcDetail);
+ if(ha&&ha.line_user_id&&!(await rcConfirmLine(ha.id,ha.name))){$("rc-hire").disabled=false;toast("やめました。採用も LINE の送信もしていません。違う人なら、LINE 連携を解除してください");return}
  const hr=await rcHire(ha||{id:rcDetail,status:"hired"},$("rc-hrole").value,sel,$("rc-hclass")?$("rc-hclass").value:null); // 2026-12-04 Slack と同じ共通の採用の処理
  if(!hr.ok){toast("発行エラー: "+hr.msg,true);$("rc-hire").disabled=false;return}
  const sent=await rcSendInviteLine(rcDetail); // v2.6.21 LINE連携済みなら自動で送る
@@ -6418,8 +6468,9 @@ async function addApplicant(){
  const name=$("rc-aname").value.trim();
  if(!name){toast("氏名を入力してください",true);return}
  $("rc-addbtn").disabled=true;
- // v2.6.24 担当店舗だけの人が追加したときは、自分の店舗を入れておく（入れないと自分で見られなくなる）
- const myStore=(!can("recruit_all")&&me.stores&&me.stores[0])?me.stores[0].id:null;
+ // 2026-11-30 店舗は必ず選ぶ（以前は追加した人の所属の1番目が自動で入り、違う店舗になることがあった）
+ const myStore=($("rc-astore")&&$("rc-astore").value)||null;
+ if(!myStore){toast("応募先の店舗を選んでください",true);$("rc-addbtn").disabled=false;return}
  const {error}=await sb.from("applicants").insert({name,phone:$("rc-aphone").value.trim()||null,form_key:$("rc-aform").value,source:$("rc-asrc").value,store_id:myStore,created_by:me.id});
  if(error){toast("追加エラー: "+error.message,true);$("rc-addbtn").disabled=false;return}
  toast("応募者を追加しました");rcList=null;rcHiredInfo=null;render();
@@ -13252,6 +13303,7 @@ function bindPage(){
   if(!a)return;
   if(!a.store_id){toast("先に所属店舗を選んでください",true);return}
   b.disabled=true;
+  if(a.line_user_id&&!(await rcConfirmLine(a.id,a.name))){b.disabled=false;toast("やめました。招待リンクの発行も LINE の送信もしていません");return}
   const hr=await rcHire(a,a.form_key==="shain"?"SHAIN":"AL",[a.store_id],null); // 2026-12-04 Slack と同じ共通の採用の処理（採用済みの人の再発行は、今までどおり）
   b.disabled=false;
   if(!hr.ok){toast("発行エラー: "+hr.msg,true);return}
@@ -13381,7 +13433,7 @@ function bindPage(){
   const a=rcList.find(x=>x.id===rcDetail);
   if(!a||!a.line_code||!lineOa)return;
   const url="https://line.me/R/oaMessage/"+encodeURIComponent(lineOa)+"/?"+encodeURIComponent(a.line_code);
-  const text=a.name+"さん\n\nLINEでのご連絡をさせていただきたく、下のリンクを開いて、そのまま送信ボタンを押してください。\n（合言葉「"+a.line_code+"」が入力された状態で開きます）\n\n"+url;
+  const text="LINEでのご連絡をさせていただきたく、下のリンクを開いて、そのまま送信ボタンを押してください。\n（合言葉「"+a.line_code+"」が入力された状態で開きます）\n\n"+url;
   if(navigator.share){try{await navigator.share({title:"LINE連携のお願い",text})}catch(e){}return}
   copyText(text);toast("この端末では共有メニューが使えないため、文面をコピーしました");
  };

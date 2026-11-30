@@ -5972,6 +5972,9 @@ async function rcConfirmLine(id,name){
   el.querySelector("#rc-lc-no").onclick=()=>done(false);
  });
 }
+// 本人確認（下4桁）に使う電話番号が無いまま、LINE で招待を送らない
+const rcNoPhone=a=>!!(a&&a.line_user_id)&&String(a.phone||"").replace(/[^0-9０-９]/g,"").length<4;
+const RC_NOPHONE_MSG="電話番号がありません。応募者の情報に電話番号を入れて保存してから、もう一度押してください（本人の確認に使います）";
 async function rcSendInviteLine(id){
  const {data:a}=await sb.from("applicants").select("id,name,line_user_id,invite_token").eq("id",id).maybeSingle();
  if(!a||!a.line_user_id||!a.invite_token)return false;
@@ -6457,6 +6460,7 @@ async function hireApplicant(){
  const sel=[...document.querySelectorAll(".chip[data-rchst].on")].map(c=>c.dataset.rchst);
  $("rc-hire").disabled=true;
  const ha=rcList.find(x=>x.id===rcDetail);
+ if(rcNoPhone(ha)){$("rc-hire").disabled=false;toast(RC_NOPHONE_MSG,true);return}
  if(ha&&ha.line_user_id&&!(await rcConfirmLine(ha.id,ha.name))){$("rc-hire").disabled=false;toast("やめました。採用も LINE の送信もしていません。違う人なら、LINE 連携を解除してください");return}
  const hr=await rcHire(ha||{id:rcDetail,status:"hired"},$("rc-hrole").value,sel,$("rc-hclass")?$("rc-hclass").value:null); // 2026-12-04 Slack と同じ共通の採用の処理
  if(!hr.ok){toast("発行エラー: "+hr.msg,true);$("rc-hire").disabled=false;return}
@@ -13303,6 +13307,7 @@ function bindPage(){
   if(!a)return;
   if(!a.store_id){toast("先に所属店舗を選んでください",true);return}
   b.disabled=true;
+  if(rcNoPhone(a)){b.disabled=false;toast(RC_NOPHONE_MSG,true);return}
   if(a.line_user_id&&!(await rcConfirmLine(a.id,a.name))){b.disabled=false;toast("やめました。招待リンクの発行も LINE の送信もしていません");return}
   const hr=await rcHire(a,a.form_key==="shain"?"SHAIN":"AL",[a.store_id],null); // 2026-12-04 Slack と同じ共通の採用の処理（採用済みの人の再発行は、今までどおり）
   b.disabled=false;

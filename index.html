@@ -8487,6 +8487,7 @@ async function adminToggle(){
 // 電子サインできるようにしたい。会計・給与仕訳が見れない権限の人でも、店長以上ならこの
 // タブと電子サインの場所を使えるようにしたい」に対応。invoices.html（会計）とは別に、
 // nippo側の独立した画面として作る（cash_handoff_manageフィーチャーで店長以上に開放）。
+let cashCorpFilter=""; // 2026-12-08: 現金手渡し・サインの法人の絞り込み（社長依頼。法人ごとにお金の流れが違うため）
 let cashMonth=null,cashList=null,cashRecords=null,cashDetail=null,cashCid="",cashHasContract=false,cashCancelReady=false,cashFinCorps=[],cashCancelSaving=false,cashPayerSaving=false,cashReceiverSaving=false,cashStoreFilter="",cashStatusFilter="",cashNameQ="",cashWithdrawSaving=false,cashTimer=null;
 function cashMonthSelectHtml(ym){
  const [y,m]=ym.split("-").map(Number);
@@ -8525,6 +8526,7 @@ const cashNormQ=x=>String(x||"").normalize("NFKC").replace(/[\s\u3000]+/g,"").to
 function cashApplyFilters(list,skipStatus){
  const q=cashNormQ(cashNameQ);
  return (list||[]).filter(t=>{
+  if(cashCorpFilter&&(t.corp_name||"")!==cashCorpFilter)return false;
   if(cashStoreFilter&&(t.store_id||"?")!==cashStoreFilter)return false;
   if(q&&!cashNormQ(t.name).includes(q))return false;
   if(!skipStatus&&cashStatusFilter&&!cashMatchStatus(cashStatusFilter,(cashRecords||{})[cashK(t.user_id,t.contract_id)]))return false;
@@ -9587,8 +9589,23 @@ async function cashHandoffView(){
  const sname=id=>{const s=[...stores,...storesHidden].find(x=>x.id===id);return s?s.name:"所属不明"};
  // 2026-09-08追加: 店舗ごとの絞り込み＋合計件数・合計金額・引き出し済み件数のサマリー
  const storeIds=[...new Set(cashList.map(t=>t.store_id||"?"))];
+ const corpNames=[...new Set(cashList.map(t=>t.corp_name||"").filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ja"));
+ if(cashCorpFilter&&!corpNames.includes(cashCorpFilter))cashCorpFilter=""; // 月を変えてその法人の対象者がいないときは解除する
+ // 法人ごとの合計（引き出す金額は法人ごとに分かれる）。押すとその法人だけに絞り込む
+ if(corpNames.length>1){
+  h+=`<div class="card" style="display:flex;gap:8px;flex-wrap:wrap">${corpNames.map(c=>{
+   const l=cashList.filter(t=>t.corp_name===c),rec=t=>cashRecords[cashK(t.user_id,t.contract_id)];
+   const wd=l.filter(t=>cashStatusOf(rec(t)).withdrawn).length,done=l.filter(t=>{const r=rec(t);return r&&r.completed_at}).length;
+   return `<button class="btn sm ${cashCorpFilter===c?"":"sub"}" data-cashcorp="${esc(c)}" style="flex:1;min-width:180px;text-align:left;line-height:1.7"><b>🏢 ${esc(c)}</b><br>${l.length}名 ／ ${Math.round(l.reduce((s,t)=>s+(Number(t.amount)||0),0)).toLocaleString()}円<br>引き出し ${wd}名・受け渡し ${done}名</button>`;
+  }).join("")}</div>`;
+ }
  const baseForCount=cashApplyFilters(cashList,true);
  h+=`<div class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+  <label style="font-size:13px">法人：</label>
+  <select class="inp" id="cash-corpfilter" style="flex:1;min-width:120px;margin:0">
+   <option value="">全法人</option>
+   ${corpNames.map(c=>`<option value="${esc(c)}" ${cashCorpFilter===c?"selected":""}>${esc(c)}</option>`).join("")}
+  </select>
   <label style="font-size:13px">店舗：</label>
   <select class="inp" id="cash-storefilter" style="flex:1;min-width:140px;margin:0">
    <option value="">全店舗</option>
@@ -9599,7 +9616,7 @@ async function cashHandoffView(){
    ${CASH_STATUS_FILTERS.map(([k,l])=>`<option value="${k}" ${cashStatusFilter===k?"selected":""}>${l}${k?`（${baseForCount.filter(t=>cashMatchStatus(k,cashRecords[cashK(t.user_id,t.contract_id)])).length}名）`:""}</option>`).join("")}
   </select>
   <input class="inp" id="cash-nameq" type="search" placeholder="🔍 名前で検索（入力して Enter）" value="${esc(cashNameQ)}" style="flex:1;min-width:180px;margin:0">
-  ${(cashStoreFilter||cashStatusFilter||cashNameQ)?`<button class="btn sm sub" id="cash-filter-clear">絞り込みを解除</button>`:""}
+  ${(cashCorpFilter||cashStoreFilter||cashStatusFilter||cashNameQ)?`<button class="btn sm sub" id="cash-filter-clear">絞り込みを解除</button>`:""}
  </div>`;
  const filtered=cashApplyFilters(cashList);
  const totalAmount=filtered.reduce((s,t)=>s+(Number(t.amount)||0),0);
@@ -9798,10 +9815,12 @@ async function cashGuardAlreadyDone(field,label){
 function bindCashHandoffPage(){
  if($("cashback"))$("cashback").onclick=()=>{cashDetail=null;render()};
  ["cash-year","cash-monthsel"].forEach(id=>{if($(id))$(id).onchange=()=>{cashMonth=$("cash-year").value+"-"+String($("cash-monthsel").value).padStart(2,"0");render()}});
+ if($("cash-corpfilter"))$("cash-corpfilter").onchange=()=>{cashCorpFilter=$("cash-corpfilter").value;render()};
+ document.querySelectorAll("[data-cashcorp]").forEach(b=>b.onclick=()=>{cashCorpFilter=cashCorpFilter===b.dataset.cashcorp?"":b.dataset.cashcorp;render()});
  if($("cash-storefilter"))$("cash-storefilter").onchange=()=>{cashStoreFilter=$("cash-storefilter").value;render()};
  if($("cash-statusfilter"))$("cash-statusfilter").onchange=()=>{cashStatusFilter=$("cash-statusfilter").value;render()};
  if($("cash-nameq")){const qe=$("cash-nameq");qe.onchange=()=>{cashNameQ=qe.value.trim();render()};qe.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();cashNameQ=qe.value.trim();render()}}}
- if($("cash-filter-clear"))$("cash-filter-clear").onclick=()=>{cashStoreFilter="";cashStatusFilter="";cashNameQ="";render()};
+ if($("cash-filter-clear"))$("cash-filter-clear").onclick=()=>{cashCorpFilter="";cashStoreFilter="";cashStatusFilter="";cashNameQ="";render()};
  if($("cash-export-csv"))$("cash-export-csv").onclick=cashExportCsv;
  if($("cash-export-print"))$("cash-export-print").onclick=cashExportPrint;
  document.querySelectorAll("[data-cashopen]").forEach(rw=>rw.onclick=()=>{const [u,c]=rw.dataset.cashopen.split("|");cashDetail=u;cashCid=c||CASH_DEF_CONTRACT;render()});

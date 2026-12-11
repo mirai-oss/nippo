@@ -333,11 +333,16 @@
 </nav>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://mirai-oss.github.io/ns-portal/ns-realtime.js"></script>
 <script>
 // ===== Supabase =====
 const SUPA_URL="https://uuvsxzhpxtghojoubjcc.supabase.co";
 const SUPA_KEY="sb_publishable_MrwPJAx_Ws_fdRutprKCiQ_dg3wCiTr";
 const sb=window.supabase.createClient(SUPA_URL,SUPA_KEY);
+// 画面のリアルタイム更新（管理ボード19番）: ns-realtime.js（ポータルと共通の部品）に、この画面のログイン情報を渡す。
+// ns-realtime.js が読み込めない・つながらないときは何も起きない（今までの定期確認がそのまま動く）
+window.NS_RT_CONFIG={sessionFn:()=>window.__nipRtSess||null};
+try{ sb.auth.onAuthStateChange((ev,sess)=>{ window.__nipRtSess=(sess&&sess.access_token)?{at:sess.access_token,uid:sess.user&&sess.user.id}:null; try{ if(window.NsRealtime)NsRealtime.poke() }catch(e){} }); }catch(e){}
 
 // ===== 2026-08-21 データ基盤Day2: report-photosバケット非公開化に伴う署名URL方式 =====
 // 既存データは公開URL形式(.../storage/v1/object/public/report-photos/...)がそのままDBに
@@ -564,7 +569,7 @@ function smFilterMatch(s,filterValue){
  return ids.includes(filterValue);
 }
 let tskSeg="open",tskEdit=null,tskFiles=[],tskCmtFiles={},tskUsers=null; // v1.8 タスク
-let chatRoom=null,chatNew=null,chatSeg="all",chatFiles=[],chatGm=[],chatDraft="",chatTimer=null,chatDescEdit=false,chatRename=false,chatMsgCount=0; // v1.9 チャット
+let chatRoom=null,chatNew=null,chatSeg="all",chatFiles=[],chatGm=[],chatDraft="",chatTimer=null,chatRtOff=null,cashRtOff=null,chatDescEdit=false,chatRename=false,chatMsgCount=0; // v1.9 チャット
 let dashPeriod="d7",dashMetric="rate"; // v2.0 ダッシュボード
 let chatQ="",tskQ="",chatMeta={}; // v2.1 検索・メッセージ操作
 let chatReply=null,chatInvite=false,chatInviteSel=[]; // v2.2 返信・招待
@@ -9801,6 +9806,25 @@ async function refreshCashRecord(uid,ym){
 // 保存の直前にDBを読み直し、対象の項目が既に埋まっていたら保存せず「既に確認済み」と案内して
 // 画面を最新化する（サーバー側のcash_handoff_completeは元々completed_atをcoalesceする作りで
 // この問題は無かったため、直接upsertしている3箇所だけに追加する）
+// 画面のリアルタイム更新（管理ボード19番）: 合図を受けたときの取り直し（7秒・8秒ごとの確認と同じ取得・同じ判定を、合図の時点で1回行う）
+async function chatRtPoll(){
+ if(page!=="chat"||!chatRoom)return;
+ const rid=chatRoom;
+ try{
+  const {count}=await sb.from("messages").select("id",{count:"exact",head:true}).eq("room_id",rid);
+  if(page==="chat"&&chatRoom===rid&&count!=null&&count!==chatMsgCount){if($("chatbox"))chatDraft=$("chatbox").value;render()}
+ }catch(e){}
+}
+const cashFpOf=rs=>JSON.stringify((rs||[]).map(r=>[r.user_id,r.payer_checked_at,r.receiver_checked_at,r.completed_at,r.withdrawn_at]).sort());
+async function cashRtPoll(){
+ if(page!=="cashhandoff"||cashDetail||!cashMonth)return;
+ const ym=cashMonth,fp=cashFpOf(cashRecords?Object.values(cashRecords):[]);
+ try{
+  const {data:recs}=await sb.from("sf_cash_handoff_signatures").select("*").eq("year_month",ym);
+  if(page!=="cashhandoff"||cashDetail||cashMonth!==ym)return;
+  if(cashFpOf(recs)!==fp){cashRecords={};(recs||[]).forEach(r=>cashRecords[cashK(r.user_id,r.contract_id)]=r);render()}
+ }catch(e){}
+}
 async function cashGuardAlreadyDone(field,label){
  const {data}=await sb.from("sf_cash_handoff_signatures").select("*").eq("user_id",cashDetail).eq("year_month",cashMonth).match(cashM()).maybeSingle();
  if(!cashRecords)cashRecords={};
@@ -12646,6 +12670,9 @@ function bindPage(){
    }catch(e){}
   },7000);
  }
+ // 画面のリアルタイム更新（管理ボード19番）: 合図(ns:chat)で、7秒を待たずに新着を確認する。部屋を開いている間だけ接続。上の7秒ごとの確認は予備として残す
+ if(page==="chat"&&chatRoom){ if(!chatRtOff&&window.NsRealtime)chatRtOff=NsRealtime.on("ns:chat",chatRtPoll,{defer:()=>NsRealtime.typing()}) }
+ else if(chatRtOff){chatRtOff();chatRtOff=null}
  // 2026-09-10追加: ユーザー報告「他の人が現金手渡しのサインをもらったのに、他の人の画面では
  // 反映されてなくて…リアルタイムに手渡し・サインを反映させること」への対応。一覧画面を
  // 開いている間、チャットの新着ポーリングと同じ考え方で定期的にsf_cash_handoff_signatures
@@ -12669,6 +12696,9 @@ function bindPage(){
    }catch(e){}
   },8000);
  }
+ // 画面のリアルタイム更新（管理ボード19番）: 合図(ns:cash)で、8秒を待たずにサインの状態を確認する。一覧を開いている間だけ接続（詳細＝サイン記入中は対象外）。上の8秒ごとの確認は予備として残す
+ if(page==="cashhandoff"&&!cashDetail&&cashMonth){ if(!cashRtOff&&window.NsRealtime)cashRtOff=NsRealtime.on("ns:cash",cashRtPoll,{defer:()=>NsRealtime.typing()}) }
+ else if(cashRtOff){cashRtOff();cashRtOff=null}
  document.querySelectorAll("[data-croom]").forEach(rw=>rw.onclick=()=>{chatRoom=rw.dataset.croom;chatDraft="";chatFiles=[];chatDescEdit=false;chatRename=false;chatReply=null;chatInvite=false;chatInviteSel=[];render()});
  // v2.1 検索・メッセージ操作
  if($("chatq"))$("chatq").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();chatQ=e.target.value.trim();render()}};

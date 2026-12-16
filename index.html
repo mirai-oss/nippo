@@ -7487,13 +7487,23 @@ async function corpLoad(){
 }
 function corpBarHtml(){return corpEligible()?'<span id="corp-slot" style="font-size:12px;margin-left:8px"></span>':""}
 // 移行先の契約の会社と、選んだ会社を比べる。違えば何も始めない。返り値=会社ID（始めに1回だけ決めて、最後まで渡す。1件ごとに選択を読み直さない）
-function corpForContract(contractId){
+async function corpForContract(contractId){
+ if(!smReady||!smContracts.length)await loadSmContracts(); // 退職・移籍の一覧を直接開いたときなど、契約マスタが未読み込みなら先に読む
  const c=smContracts.find(x=>x.contract_id===contractId);
  if(!c||!c.corporation_id){toast(`移行先の契約（${smLabel(contractId)}）の会社が決まっていません。何も始めていません`,true);return null}
  const cur=corpActive();
  if(!cur){toast(`会社を選んでください。移行先の「${smLabel(contractId)}」の会社を選んでから、もう一度行ってください。何も始めていません`,true);return null}
  if(cur.id!==c.corporation_id){toast(`移行先の「${smLabel(contractId)}」の会社を選んでください（いまは別の会社が選ばれています）。何も始めていません`,true);return null}
  return c.corporation_id;
+}
+// 移籍・兼務の反映のあと、賃金が入っていない／スマレジへの反映に失敗したときの文（空なら問題なし）
+function wageCopyProblem(x){
+ const w=x&&x.wageCopy;
+ if(!w)return "入社登録はできましたが、賃金が入っていません: 賃金のコピーの結果がありません";
+ if(w.error)return `入社登録はできましたが、賃金が入っていません: ${w.error}`;
+ if(w.copied)return w.pushOk===false?"入社登録と賃金の入力はできましたが、賃金のスマレジへの反映に失敗しました（従業員編集の「賃金設定」から反映し直してください）":"";
+ if(w.skipped==="移行先に賃金設定が既にあります")return ""; // すでに賃金がある＝問題なし
+ return `入社登録はできましたが、賃金が入っていません: ${w.skipped||"賃金がコピーされませんでした（0件）"}`;
 }
 // 支給回の表示と選択（open=まだ出力していない／exported=振込データ出力済み＝この回から変えるには個別の確認・承認）
 function payRunLabel(r){return `${r.year_month} 月分（${r.pay_date} 支給）${r.state==="exported"?"※振込データ出力済み":""}`}
@@ -8773,11 +8783,11 @@ function bindAdminRetirePage(){
   const r=adminRetReqs[b.dataset.retapprove];if(!r)return;
   const u=adminRetUsers[r.user_id]||{name:""};
   if(r.kind&&r.kind!=="retirement"){ // 2026-10-17追加: 移籍・兼務追加の承認（記録→スマレジへ反映）
-   const corpId=corpForContract(r.to_contract_id);if(!corpId)return; // 会社の確認は、確認ダイアログより前に
+   const corpId=await corpForContract(r.to_contract_id);if(!corpId)return; // 会社の確認は、確認ダイアログより前に
    if(!confirm(`${u.name}さんの「${RET_KIND[r.kind]}」を承認します。\n${r.kind==="transfer"?`${smLabel(r.from_contract_id)} を ${addDaysStr(r.effective_date,-1)} で終了し、`:""}${smLabel(r.to_contract_id)} に入社登録します（開始日 ${retFmtDate(r.effective_date)}）。\nスマレジに実際に登録されます。アカウント・ログインは止まりません。よろしいですか？`))return;
    b.disabled=true;
    const x=await approveContractChange(r,u.name,corpId);
-   if(x.ok)toast(`承認し、スマレジに反映しました（スタッフID ${x.staffId||"—"}）${x.warn?"／⚠️所属の反映は「所属のズレ」で確認してください":""}`,!!x.warn);
+   if(x.ok){const wp=wageCopyProblem(x);if(wp)toast(`承認し、スマレジに登録しました（スタッフID ${x.staffId||"—"}）。\n⚠️ ${wp}`,true);else toast(`承認し、スマレジに反映しました（スタッフID ${x.staffId||"—"}）${x.warn?"／⚠️所属の反映は「所属のズレ」で確認してください":""}`,!!x.warn)}
    else toast(`${x.stage==="approve"?"承認できませんでした":"承認しましたが、スマレジへの反映に失敗しました（一覧から再同期できます）"}: ${x.error||""}`,true);
    render();return;
   }
@@ -8805,9 +8815,9 @@ function bindAdminRetirePage(){
   const r=adminRetReqs[b.dataset.retresync];if(!r)return;
   b.disabled=true;
   if(r.kind&&r.kind!=="retirement"){ // 移籍・兼務追加の再同期（続きから再実行。登録済みの分は二重にならない）
-   const corpId=corpForContract(r.to_contract_id);if(!corpId){b.disabled=false;return}
+   const corpId=await corpForContract(r.to_contract_id);if(!corpId){b.disabled=false;return}
    const x=await execContractChange({id:r.id,user_id:r.user_id,kind:r.kind,effective_date:r.effective_date,from_contract_id:r.from_contract_id,to_contract_id:r.to_contract_id,corp_id:corpId});
-   toast(x.ok?`スマレジに反映しました（スタッフID ${x.staffId||"—"}）`:`反映に失敗しました（${x.stage||""}）: ${x.error||""}`,!x.ok);
+   {const wp=x.ok?wageCopyProblem(x):"";toast(x.ok?(wp?`スマレジに登録しました（スタッフID ${x.staffId||"—"}）。\n⚠️ ${wp}`:`スマレジに反映しました（スタッフID ${x.staffId||"—"}）`):`反映に失敗しました（${x.stage||""}）: ${x.error||""}`,!x.ok||!!wp)}
    render();return;
   }
   const sync=await retSyncSmaregi(r.id,r.user_id,r.effective_date,true); // v4: 再同期が必要になるのは停止後のみ＝退職日と打刻OFFを送る
@@ -8890,7 +8900,7 @@ async function hqAddAffiliationStep(uid,reason){try{await sb.rpc("hq_add_onboard
 //   移行先に既に賃金設定がある人には何もしない（force=true のときだけ同じ区分の行を上書き）。元の賃金が管理システムに無ければ何もしない。失敗しても登録自体は有効。
 async function copyWagesToContract(uid,srcContract,toContract,startDate,force,corpId){
  const out={copied:0,skippedStore:0,skipped:null,pushOk:null,error:null};
- corpId=corpId||corpForContract(toContract); // 呼び出し側が始めに決めた会社を使う（無ければここで1回だけ決める）
+ corpId=corpId||await corpForContract(toContract); // 呼び出し側が始めに決めた会社を使う（無ければここで1回だけ決める）
  if(!corpId){out.error="移行先の会社が選ばれていないため、賃金をコピーできませんでした（賃金は入っていません）";return out}
  try{
   const {data:ws,error}=await sb.from("employee_wage_settings").select("*").eq("user_id",uid);
@@ -8920,7 +8930,7 @@ const recordChange=(id,status,result)=>sb.rpc("hr_record_retirement_sync",{p_req
 // 再実行しても二重にならない（sync=登録済みならそのまま／terminate=同じ日付を送り直すだけ）。
 async function execContractChange(req){
  const uid=req.user_id,to=req.to_contract_id,res={sync:null,store_sync:null,terminate:null,old_deactivated:false};
- const corpId=req.corp_id||corpForContract(to); // 移行先の会社の確認は、スマレジへ何かを送る前に
+ const corpId=req.corp_id||await corpForContract(to); // 移行先の会社の確認は、スマレジへ何かを送る前に
  if(!corpId)return {ok:false,stage:"corp",error:"移行先の会社を選んでください（何も始めていません）"};
  const s=await smFn("sync",{user_id:uid,contract_id:to}); // ① 移行先に入社登録（先に行う＝失敗しても旧契約には触らない）
  if(s.ok&&s.contract_id!==to){s.ok=false;s.error="スマレジ連携の関数が契約指定に未対応です（担当Dの契約対応版が未デプロイ）。登録はしていません"} // 古い版は契約を無視して既定の契約へ登録/「登録済み」と返してしまうため、応答の契約IDを必ず確認する
@@ -8957,7 +8967,7 @@ async function execContractChange(req){
 }
 // 本部が直接登録（承認済みの記録を作って反映）
 async function execDirectChange(uid,kind,to,date,note,corpId){
- corpId=corpId||corpForContract(to); // 記録を作る前に、移行先の会社を確認
+ corpId=corpId||await corpForContract(to); // 記録を作る前に、移行先の会社を確認
  if(!corpId)return {ok:false,stage:"corp",error:"移行先の会社を選んでください（何も始めていません）"};
  const {data,error}=await sb.rpc("hr_direct_contract_change",{p_user:uid,p_kind:kind,p_to_contract:to,p_date:date,p_note:note||null});
  if(error)return {ok:false,stage:"record",error:error.message};
@@ -8965,7 +8975,7 @@ async function execDirectChange(uid,kind,to,date,note,corpId){
 }
 // --- 退職申請一覧: 移籍・兼務追加の承認（記録→スマレジ反映） ---
 async function approveContractChange(r,uName,corpId){
- corpId=corpId||corpForContract(r.to_contract_id); // 承認する前に、移行先の会社を確認（承認だけ済んで反映が止まる形にしない）
+ corpId=corpId||await corpForContract(r.to_contract_id); // 承認する前に、移行先の会社を確認（承認だけ済んで反映が止まる形にしない）
  if(!corpId)return {ok:false,stage:"corp",error:"移行先の会社を選んでください（承認していません）"};
  const {data,error}=await sb.rpc("hr_approve_contract_change",{p_request:r.id});
  if(error)return {ok:false,stage:"approve",error:error.message};
@@ -9015,7 +9025,7 @@ async function adminContractRegView(){
  h+=`<button class="btn" id="bk-run" style="margin-top:10px" ${bkRunning?"disabled":""}>選んだ人をまとめて入社登録（<span id="bk-count">${bkSel.size}</span>名）</button></div>`;
  if(bkResults.length){
   h+=`<div class="card"><h3 style="margin:0 0 6px">実行結果</h3>`;
-  bkResults.forEach(r=>{h+=`<div class="row" style="cursor:default"><span><b>${esc(r.name)}</b><br><span class="muted">${r.ok?`スタッフID ${esc(r.staffId||"—")}${r.already?"（登録済み）":""}${r.warn?` ／ ⚠️所属の反映: ${esc(r.warn)}`:""}${r.wageCopy?(r.wageCopy.copied?` ／ 賃金をコピー（${r.wageCopy.copied}件${r.wageCopy.pushOk===false?"・⚠️スマレジ反映に失敗":""}）`:r.wageCopy.error?` ／ ⚠️賃金のコピーに失敗（${esc(r.wageCopy.error)}）`:r.wageCopy.skipped?` ／ 賃金コピー: ${esc(r.wageCopy.skipped)}`:""):""}${r.onboarding===true?" ／ 入社登録タスクを発行":r.onboarding==="exists"?" ／ 入社登録タスクは発行済み":r.onboarding===false?" ／ ⚠️入社登録タスクの発行に失敗（従業員編集から発行できます）":""}${r.offboarding===true?" ／ 退職手続きタスクを発行":r.offboarding===false?" ／ ⚠️退職手続きタスクの発行に失敗（従業員編集から発行できます）":""}`:`${esc(r.stage||"")}: ${esc(r.error||"")}`}</span></span><span class="badge ${r.ok?"g":""}">${r.ok?"✅成功":"❌失敗"}</span></div>`});
+  bkResults.forEach(r=>{h+=`<div class="row" style="cursor:default"><span><b>${esc(r.name)}</b><br><span class="muted">${r.ok?`スタッフID ${esc(r.staffId||"—")}${r.already?"（登録済み）":""}${r.warn?` ／ ⚠️所属の反映: ${esc(r.warn)}`:""}${r.wageCopy?(r.wageCopy.copied?` ／ 賃金をコピー（${r.wageCopy.copied}件${r.wageCopy.pushOk===false?"・⚠️スマレジ反映に失敗":""}）`:r.wageCopy.error?` ／ ⚠️賃金のコピーに失敗（${esc(r.wageCopy.error)}）`:r.wageCopy.skipped?` ／ 賃金コピー: ${esc(r.wageCopy.skipped)}`:""):""}${r.onboarding===true?" ／ 入社登録タスクを発行":r.onboarding==="exists"?" ／ 入社登録タスクは発行済み":r.onboarding===false?" ／ ⚠️入社登録タスクの発行に失敗（従業員編集から発行できます）":""}${r.offboarding===true?" ／ 退職手続きタスクを発行":r.offboarding===false?" ／ ⚠️退職手続きタスクの発行に失敗（従業員編集から発行できます）":""}${wageCopyProblem(r)?`<br><b style="color:#c0392b">⚠️ ${esc(wageCopyProblem(r))}</b>`:""}`:`${esc(r.stage||"")}: ${esc(r.error||"")}`}</span></span><span class="badge ${r.ok?"g":""}">${r.ok?"✅成功":"❌失敗"}</span></div>`});
   h+=`<p class="muted" style="margin:6px 0 0">失敗した人は、もう一度チェックして実行すると続きから再実行できます（登録済みの分は二重になりません）。</p></div>`;
  }
  const reg=(lk||[]).filter(l=>l.contract_id===bkContract&&(!l.effective_to||l.effective_to>=today));
@@ -9033,7 +9043,7 @@ function bindAdminContractReg(){
  if($("bk-store"))$("bk-store").onchange=e=>{bkStore=e.target.value;render()};
  if($("bk-wagecopy"))$("bk-wagecopy").onclick=async()=>{ // 登録済みで賃金が未設定の人へ、元の契約の賃金をコピー
   if(!bkContract||!bkDate){toast("登録先の契約と開始日を選んでください",true);return}
-  const corpId=corpForContract(bkContract);if(!corpId)return; // 始めに会社を決める（途中で選択が変わっても、この会社で最後まで）
+  const corpId=await corpForContract(bkContract);if(!corpId)return; // 始めに会社を決める（途中で選択が変わっても、この会社で最後まで）
   if(!confirm(`「${smLabel(bkContract)}」に登録済みで賃金設定が無い人へ、元の契約の現在の賃金をコピーします（開始日 ${bkDate}）。\nスマレジの賃金設定が追加されます。よろしいですか？`))return;
   const b=$("bk-wagecopy"),m=$("bk-wagecopy-msg");b.disabled=true;
   const today=todayStr();
@@ -9061,7 +9071,7 @@ function bindAdminContractReg(){
   if(!bkKind){toast("区分（移籍／兼務追加）を選んでください",true);return}
   if(!bkDate){toast("開始日を選んでください",true);return}
   const ids=[...bkSel];if(!ids.length){toast("人をチェックしてください",true);return}
-  const corpId=corpForContract(bkContract);if(!corpId)return; // 始めに会社を決める（確認ダイアログより前・途中で選択が変わっても、この会社で最後まで）
+  const corpId=await corpForContract(bkContract);if(!corpId)return; // 始めに会社を決める（確認ダイアログより前・途中で選択が変わっても、この会社で最後まで）
   const kindTxt=bkKind==="transfer"?"移籍（今の契約を終了）":"兼務追加（今の契約は続ける）";
   if(ids.length>3&&!bkResults.some(r=>r.ok)&&!confirm(`まだ1人も試していません（${ids.length}名を一度に実行しようとしています）。\n最初は1人だけで試して、結果を確認してから残りを実行することをおすすめします。\nこのまま${ids.length}名を実行しますか？`))return;
   if(!confirm(`${ids.length}名を「${smLabel(bkContract)}」のスマレジに入社登録します。\n区分: ${kindTxt}\n開始日: ${bkDate}${bkKind==="transfer"?`（今の契約は ${addDaysStr(bkDate,-1)} で終了）`:""}\n\nスマレジに実際に登録されます。よろしいですか？`))return;
@@ -9166,11 +9176,11 @@ function bindSmCard(uid){
   const c=b.dataset.smreg,k=document.querySelector(`[data-smkind="${c}"]`).value,d=document.querySelector(`[data-smdate="${c}"]`).value,m=$("smmsg-"+c);
   const u=(adminUsers||[]).find(x=>x.id===uid)||{name:""};
   if(!d){toast("開始日を選んでください",true);return}
-  const corpId=corpForContract(c);if(!corpId)return; // 会社の確認は、確認ダイアログより前に
+  const corpId=await corpForContract(c);if(!corpId)return; // 会社の確認は、確認ダイアログより前に
   if(!confirm(`${u.name}さんを「${smLabel(c)}」のスマレジに入社登録します。\n区分: ${k==="transfer"?"移籍（今の契約を終了）":"兼務追加（今の契約は続ける）"}\n開始日: ${d}${k==="transfer"?`（今の契約は ${addDaysStr(d,-1)} で終了）`:""}\n\nスマレジに実際に登録されます。よろしいですか？`))return;
   b.disabled=true;if(m)m.textContent="登録中…";
   const r=await execDirectChange(uid,k,c,d,"",corpId);
-  if(r.ok){toast(`登録しました（スタッフID ${r.staffId||"—"}）${r.warn?"／⚠️所属の反映は後で確認してください":""}`,!!r.warn);render()}
+  if(r.ok){const wp=wageCopyProblem(r);if(wp)toast(`登録しました（スタッフID ${r.staffId||"—"}）。\n⚠️ ${wp}`,true);else toast(`登録しました（スタッフID ${r.staffId||"—"}）${r.warn?"／⚠️所属の反映は後で確認してください":""}`,!!r.warn);render()}
   else{if(m)m.textContent=`登録できませんでした（${r.stage||""}）: ${r.error||""}`;toast("登録できませんでした",true);b.disabled=false}
  });
 }
@@ -9415,7 +9425,7 @@ function bindWageCard(uid){
  document.querySelectorAll("[data-wagecopy]").forEach(b=>b.onclick=async()=>{ // 元の契約の現在の賃金を、この契約へコピー（適用開始日を指定）
   const [from,to]=b.dataset.wagecopy.split(">");
   if(obWageActive(uid)){toast(OBW_REENTER,true);return} // 2026-11-18
-  const corpId=corpForContract(to);if(!corpId)return; // 会社の確認は、日付の入力より前に
+  const corpId=await corpForContract(to);if(!corpId)return; // 会社の確認は、日付の入力より前に
   const date=prompt(`${smLabel(from)} の現在の賃金（全事業所共通の時給・休日賃金・月給）を、${smLabel(to)} にコピーしてスマレジに反映します。\n適用開始日（YYYY-MM-DD）を入れてください。`,todayStr());
   if(!date)return;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){toast("日付の形式が違います（例 2026-11-01）",true);return}

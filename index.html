@@ -1950,6 +1950,11 @@ async function doLogin(){
 }
 
 // ===== 画面描画 =====
+// 出てきた入力欄が画面の中に見えるようにする
+function euReveal(id){const el=document.getElementById(id);if(el&&el.scrollIntoView)el.scrollIntoView({block:"center",behavior:"smooth"})}
+let euScrollUser=null;
+function euScrollGet(){let a=window.scrollY||document.documentElement.scrollTop||0,b=0;try{if(embedMode&&window.parent&&window.parent!==window)b=window.parent.scrollY||0}catch(e){}return {a,b}}
+function euScrollSet(y){try{if(y.a)window.scrollTo(0,y.a)}catch(e){}try{if(y.b&&embedMode&&window.parent&&window.parent!==window)window.parent.scrollTo(0,y.b)}catch(e){}}
 async function render(){
  if(me&&me.docsOnly)page="mydocs"; // 退職後の書類専用ログイン: どの経路から来ても書類ページ以外は開かせない
  document.getElementById("nav").style.display=embedMode?"none":"flex";
@@ -1965,6 +1970,8 @@ async function render(){
  if(me.docsOnly)document.querySelectorAll("nav button").forEach(b=>{b.style.display=b.dataset.p==="mydocs"?"":"none"}); // 書類専用ログインは書類ボタンだけ表示
  document.getElementById("navactual").style.display=(sfCanManage(null)||me.role==="TENCHO")?"":"none"; // v2.7 実績確認（シフトから分離）
  if(!me.docsOnly)updateDots();
+ const _euU=(page==="admin"&&adminMode==="edit"&&adminDetail)?adminDetail:null; // 2026-12-16 従業員編集の画面は、描き直しても見ていた位置を保つ
+ const _sy=_euU?euScrollGet():null;
  let body="";
  if(showLineJoinPrompt)body=await lineJoinPromptView(); // 2026-09-01追加: 入社登録直後のLINE連携案内（他画面より優先）
  else if(page==="home")body=await homeView();
@@ -1987,6 +1994,8 @@ async function render(){
  $("app").innerHTML=(embedMode?"":`<header><b>日報・週報システム</b><span style="font-size:12px">${esc(me.name)}（${ROLE_NAME[me.role]||""}）</span>${corpBarHtml()}</header>`)+`<main>${body}</main>`;
  corpLoad();
  bindPage();
+ if(_euU&&_euU===euScrollUser&&_sy)euScrollSet(_sy);
+ euScrollUser=_euU;
  navSync(); // v2.6.22 ブラウザの「戻る」で1つ前の画面に戻れるようにする
 }
 
@@ -8510,17 +8519,41 @@ async function adminEditView(){
 }
 // 2026-11-18 従業員編集の画面の整理: 目印（<!--S:グループ-->）ごとに集めて、折りたたみのグループにまとめる（中身の部品・ボタン・保存の動きは変えない）
 const EU_GROUPS=[["base","👤 役職・所属（変更を保存）",true],["personal","📋 本人情報・提出物・書類",false],["pay","💴 給与・口座・賃金",false],["hist","🔁 情報変更の履歴",false],["link","🔗 LINE・Slack 連携",false],["end","🗓 退職・アカウント",false]];
+// 2026-12-16 不具合の直し: グループの開閉を、対象の人とグループのキーで覚える（描き直しても同じ状態。人を切り替えたら初めの状態に戻す）。
+//   「承認待ち」などで自動で開く初めの状態は、本人が開閉したら、本人の操作が優先される。中の details（支払方法の履歴など）も同じ
+let euGrpUser=null,euGrpMap={};
+function euGrpTag(k,body){ // 中の <details> に印（data-dk）を付け、覚えている開閉を反映する
+ let n=0;
+ return body.replace(/<details\b([^>]*)>/g,(m,attrs)=>{
+  const id=(attrs.match(/\bid="([^"]+)"/)||[])[1];
+  const key=k+":"+(id||("n"+(n++)));
+  let a=attrs;
+  if(key in euGrpMap){a=a.replace(/(^|\s)open(?=\s|$|=)/g,"$1")+(euGrpMap[key]?" open":"")}
+  return `<details data-dk="${key}"${a}>`;
+ });
+}
 function euGroupHtml(h){
+ if(euGrpUser!==adminDetail){euGrpUser=adminDetail;euGrpMap={}} // 人を切り替えたら初めの状態に戻す
  const parts=String(h).split(/<!--S:(\w+)-->/);
  let out=parts[0];const m={};
  for(let i=1;i<parts.length;i+=2)m[parts[i]]=(m[parts[i]]||"")+parts[i+1];
  EU_GROUPS.forEach(([k,t,op])=>{
   const body=m[k];if(!body||!body.trim())return;
-  const open=op||/承認待ち|再確認|class="alert"/.test(body);
-  out+=`<details class="eugrp" ${open?"open":""}><summary>${t}</summary>${body}</details>`;
+  const editing=/id="(fot-state|wedit-amt)"/.test(body); // 入力欄が出ているグループは、必ず開く（閉じていると何も起きないように見える）
+  let open=op||/承認待ち|再確認|class="alert"/.test(body);
+  if(k in euGrpMap)open=euGrpMap[k];
+  if(editing)open=true;
+  out+=`<details class="eugrp" data-dk="${k}" ${open?"open":""}><summary>${t}</summary>${euGrpTag(k,body)}</details>`;
  });
  return out;
 }
+// 開閉は、押した人の操作を記録する（クリックの時点では開閉の前なので、いまの逆が新しい状態）
+document.addEventListener("click",e=>{
+ const sm=e.target&&e.target.closest?e.target.closest("summary"):null;if(!sm)return;
+ const d=sm.parentElement;const k=d&&d.dataset&&d.dataset.dk;
+ if(!k||euGrpUser===null||euGrpUser!==adminDetail)return;
+ euGrpMap[k]=!d.open;
+});
 async function adminSave(){
  const u=adminUsers.find(x=>x.id===adminDetail);
  if(u.id===me.id&&euRole!==me.role){toast("自分自身の役職は変更できません",true);return}
@@ -9443,9 +9476,9 @@ function bindWageCard(uid){
   else toast(`賃金をコピーしました（${r.copied}件${r.pushOk===false?"・スマレジへの反映に失敗":"・スマレジにも反映"}）${r.skippedStore?`／店舗別の${r.skippedStore}件はコピーしていません`:""}`,r.pushOk===false);
   render();
  });
- document.querySelectorAll("[data-wageedit]").forEach(b=>b.onclick=()=>{if(obWageActive(uid)){toast(OBW_REENTER,true);return}wageEditId=b.dataset.wageedit;render()}); // 2026-11-18: 入社手続き中の人は修正を開かない
+ document.querySelectorAll("[data-wageedit]").forEach(b=>b.onclick=async()=>{if(obWageActive(uid)){toast(OBW_REENTER,true);return}wageEditId=b.dataset.wageedit;await render();euReveal("wedit-amt")}); // 2026-11-18: 入社手続き中の人は修正を開かない
  document.querySelectorAll("[data-wageeditcancel]").forEach(b=>b.onclick=()=>{wageEditId=null;render()});
- document.querySelectorAll("[data-fotedit]").forEach(b=>b.onclick=()=>{fixedOtEditId=b.dataset.fotedit;render()});
+ document.querySelectorAll("[data-fotedit]").forEach(b=>b.onclick=async()=>{fixedOtEditId=b.dataset.fotedit;await render();euReveal("fot-state")});
  document.querySelectorAll("[data-fotcancel]").forEach(b=>b.onclick=()=>{fixedOtEditId=null;render()});
  document.querySelectorAll("[data-fotsave]").forEach(b=>b.onclick=async()=>{ // 2026-11-16 固定残業代の保存（基本給・同期は変えない。スマレジへは送らない）
   if(!corpNeed())return; // 会社の確認は、入力の確認より前に

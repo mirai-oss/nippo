@@ -7456,7 +7456,7 @@ function corpActive(){
   const v=JSON.parse(sessionStorage.getItem("ns_corp")||"null");
   if(!v||!v.id)return null;
   if(!me||v.uid!==me.id){sessionStorage.removeItem("ns_corp");return null}            // 同じタブで別の人が入ったとき
-  if(switchCorps&&!switchCorps.some(c=>c.id===v.id)){sessionStorage.removeItem("ns_corp");return null} // 扱える会社の一覧に無い
+  if(switchCorps&&!switchCorps.some(c=>c.corporation_id===v.id)){sessionStorage.removeItem("ns_corp");return null} // 扱える会社の一覧に無い
   return v;
  }catch(e){}
  return null;
@@ -7473,9 +7473,9 @@ async function corpRpc(name,args){
 function corpSlotFill(){
  const slot=document.getElementById("corp-slot");if(!slot||!switchCorps||!switchCorps.length)return;
  const cur=corpActive();
- slot.innerHTML=`会社: <select id="corp-sel" style="font-size:12px"><option value=""${cur?"":" selected"}>選んでください</option>${switchCorps.map(c=>`<option value="${esc(c.id)}"${cur&&cur.id===c.id?" selected":""}>${esc(c.name)}</option>`).join("")}</select>`;
+ slot.innerHTML=`会社: <select id="corp-sel" style="font-size:12px"><option value=""${cur?"":" selected"}>選んでください</option>${switchCorps.map(c=>`<option value="${esc(c.corporation_id)}"${cur&&cur.id===c.corporation_id?" selected":""}>${esc(c.name)}</option>`).join("")}</select>`;
  const e=document.getElementById("corp-sel");
- e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.id===e.value);if(c&&me)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.id,name:c.name,uid:me.id}));else sessionStorage.removeItem("ns_corp")};
+ e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.corporation_id===e.value);if(c&&me)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.corporation_id,name:c.name,uid:me.id}));else sessionStorage.removeItem("ns_corp")};
 }
 async function corpLoad(){
  if(switchCorpsLoading||!corpEligible())return;

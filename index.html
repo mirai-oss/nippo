@@ -1984,7 +1984,8 @@ async function render(){
  else if(page==="mydocs")body=`<div class="sf-theme">${await myDocsView()}</div>`; // 2026-10-03追加: 📄 自分の書類
  else if(page==="admin")body=await adminView();
  else if(page==="settings")body=await settingsView();
- $("app").innerHTML=(embedMode?"":`<header><b>日報・週報システム</b><span style="font-size:12px">${esc(me.name)}（${ROLE_NAME[me.role]||""}）</span></header>`)+`<main>${body}</main>`;
+ $("app").innerHTML=(embedMode?"":`<header><b>日報・週報システム</b><span style="font-size:12px">${esc(me.name)}（${ROLE_NAME[me.role]||""}）</span>${corpBarHtml()}</header>`)+`<main>${body}</main>`;
+ corpBarBind();
  bindPage();
  navSync(); // v2.6.22 ブラウザの「戻る」で1つ前の画面に戻れるようにする
 }
@@ -7441,6 +7442,41 @@ async function loadPayChangeInfo(uid){
   try{const a=await sb.rpc("hr_approval_overview",{p_user:uid,p_only_open:false});if(!a.error&&a.data&&a.data.ok){apvInfo={routes:a.data.routes||{},bySrc:{}};(a.data.cases||[]).forEach(k=>{apvInfo.bySrc[k.source_id]=k})}}catch(e){apvInfo=null}
   return {rows:data||[]}}catch(e){return null}
 }
+// ===== 会社の選択（24番① 2026-12-16 担当B）: 賃金の処理は「どの会社の処理か」を添えて、会社つきの窓口（末尾 _c）へ送る =====
+// 守りの本体はサーバー（窓口の中で、扱える会社か・賃金の会社と同じかを毎回確かめる）。ここは選んだ会社を送るだけ。
+//  ・ポータルの中（?embed=1）: ポータルの会社の切り替え（window.parent.getActiveCorp）を使う。「全グループ」は処理を止める。
+//  ・単独で開いたとき: 画面の上の会社の選択（タブごとに sessionStorage に覚える。次回ログインの初期値ではない）。
+let switchCorps=null,switchCorpsLoading=false;
+function corpActive(){
+ try{if(embedMode&&window.parent&&window.parent!==window&&typeof window.parent.getActiveCorp==="function"){const c=window.parent.getActiveCorp();return c&&c.mode==="corp"&&c.corporation_id?{id:c.corporation_id,name:c.name||""}:null}}catch(e){}
+ try{const v=JSON.parse(sessionStorage.getItem("ns_corp")||"null");if(v&&v.id)return v}catch(e){}
+ return null;
+}
+function corpNeed(){const c=corpActive();if(!c){toast("会社を選んでください（"+(embedMode?"ポータル上部の会社の切り替え":"画面の上の会社の選択")+"）。「全グループ」のままでは賃金の処理はできません",true);return null}return c.id}
+// 会社つきの窓口を呼ぶ。窓口がまだ本番に無い間（関数が見つからないとき）だけ、今までの関数へ（窓口が入ったあとの強制は、サーバー側）
+async function corpRpc(name,args){
+ const id=corpNeed();if(!id)return {data:null,error:{message:"会社を選んでください"}};
+ const r=await sb.rpc(name+"_c",Object.assign({p_corp:id},args));
+ if(r.error&&(r.error.code==="PGRST202"||/Could not find the function/i.test(r.error.message||"")))return sb.rpc(name,args);
+ return r;
+}
+async function corpLoadList(){
+ if(switchCorps||switchCorpsLoading||embedMode||!me||!["CEO","HQ"].includes(me.role))return;
+ switchCorpsLoading=true;
+ try{const {data,error}=await sb.rpc("my_switchable_corps");switchCorps=error?[]:(data||[])}catch(e){switchCorps=[]}
+ switchCorpsLoading=false;render();
+}
+function corpBarHtml(){
+ if(embedMode||!me||!["CEO","HQ"].includes(me.role))return "";
+ if(!switchCorps){corpLoadList();return ""}
+ if(!switchCorps.length)return "";
+ const cur=corpActive();
+ return `<span style="font-size:12px;margin-left:8px">会社: <select id="corp-sel" style="font-size:12px"><option value=""${cur?"":" selected"}>選んでください</option>${switchCorps.map(c=>`<option value="${esc(c.id)}"${cur&&cur.id===c.id?" selected":""}>${esc(c.name)}</option>`).join("")}</select></span>`;
+}
+function corpBarBind(){
+ const e=document.getElementById("corp-sel");if(!e)return;
+ e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.id===e.value);if(c)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.id,name:c.name}));else sessionStorage.removeItem("ns_corp")};
+}
 // 支給回の表示と選択（open=まだ出力していない／exported=振込データ出力済み＝この回から変えるには個別の確認・承認）
 function payRunLabel(r){return `${r.year_month} 月分（${r.pay_date} 支給）${r.state==="exported"?"※振込データ出力済み":""}`}
 function payRunOptions(sel){
@@ -7452,7 +7488,7 @@ function payWageNeedsRequest(c){return !!(payChgConfig&&payChgConfig.wage_approv
 async function payWageRequest(uid,payload,date,what){
  const why=prompt(apvWageActive()?`賃金の${what}は「申請 → 本部確認 → 社長の最終承認」が必要です。\n理由を入れてください（例: 2027 年 1 月の昇給）。\n最終承認が済むまで、賃金は変わりません（スマレジにも送りません）。`:`賃金の${what}は「申請 → 別の人の承認」が必要です。\n理由を入れてください（例: 2027 年 1 月の昇給）。\n承認されるまで、賃金は変わりません（スマレジにも送りません）。`);
  if(!why||!why.trim())return false;
- const {data,error}=await sb.rpc("hr_pay_change_request",{p_user:uid,p_kind:"wage",p_payload:payload,p_effective_date:date,p_reason:why.trim()});
+ const {data,error}=await corpRpc("hr_pay_change_request",{p_user:uid,p_kind:"wage",p_payload:payload,p_effective_date:date,p_reason:why.trim()});
  if(error){toast("申請できませんでした: "+error.message,true);return false}
  toast((apvWageActive()?"賃金の変更を申請しました（本部確認 → 社長の最終承認の順に進みます）":"賃金の変更を申請しました（別の人の承認待ち）")+((data&&data.warnings||[]).length?"\n⚠️ "+data.warnings.join("／"):""));return true;
 }
@@ -7516,11 +7552,11 @@ function bindPayChangeCard(uid){
     args.p_force_closed=true;args.p_reason=why.trim();
    }else if(!confirm(`この口座変更を承認しますか？\n${runSel.options[runSel.selectedIndex].text} から新しい口座で振り込みます。それより前の支給回は、いまの口座のままです。`))return;
   }else if(!confirm("この変更を承認しますか？（承認すると反映または予約されます）"))return;
-  b.disabled=true;let {data,error}=await sb.rpc("hr_pay_change_review",args);b.disabled=false;
+  b.disabled=true;let {data,error}=await corpRpc("hr_pay_change_review",args);b.disabled=false;
   if(!error&&data&&data.blocked==="finalized"&&me.is_master){
    const why=prompt("この月の給与は確定済みです。自動では上書きしません。\nそれでも反映する場合は、理由を入れてください（マスターのみ）。やめる場合はキャンセル。");
    if(!why||!why.trim()){toast("反映していません（給与確定済みの月）",true);render();return}
-   ({data,error}=await sb.rpc("hr_pay_change_review",{p_request:b.dataset.paychgOk,p_approve:true,p_reason:why.trim(),p_force_closed:true}));
+   ({data,error}=await corpRpc("hr_pay_change_review",{p_request:b.dataset.paychgOk,p_approve:true,p_reason:why.trim(),p_force_closed:true}));
   }
   // 賃金は承認で登録された行（同期待ち）を、既存の賃金同期（smaregi-sync wage_push＝反映後に読み戻して照合）でスマレジへ送る。同期は承認のあとだけ
   const row=((typeof payChgRowsCache!=="undefined"&&payChgRowsCache)||[]).find(q=>q.id===b.dataset.paychgOk);
@@ -7572,7 +7608,7 @@ function bindPayChangeCard(uid){
  });
  document.querySelectorAll("[data-paychg-ng]").forEach(b=>b.onclick=async()=>{
   const why=prompt("却下の理由を入れてください");if(!why||!why.trim())return;
-  const {data,error}=await sb.rpc("hr_pay_change_review",{p_request:b.dataset.paychgNg,p_approve:false,p_reason:why.trim()});done(error,data,"却下しました（何も変わっていません）");
+  const {data,error}=await corpRpc("hr_pay_change_review",{p_request:b.dataset.paychgNg,p_approve:false,p_reason:why.trim()});done(error,data,"却下しました（何も変わっていません）");
  });
  document.querySelectorAll("[data-paychg-cancel]").forEach(b=>b.onclick=async()=>{
   if(!confirm("この申請を取り下げますか？"))return;
@@ -7597,7 +7633,7 @@ function bindPayChangeCard(uid){
   if(!date){toast("適用開始日を選んでください",true);return}
   if(!reason){toast("理由を入れてください",true);return}
   rq.disabled=true;
-  const {data,error}=await sb.rpc("hr_pay_change_request",{p_user:uid,p_kind:"wage",p_payload:{contract_id:$("paychg-contract").value,division:Number($("paychg-div").value),wage},p_effective_date:date,p_reason:reason});
+  const {data,error}=await corpRpc("hr_pay_change_request",{p_user:uid,p_kind:"wage",p_payload:{contract_id:$("paychg-contract").value,division:Number($("paychg-div").value),wage},p_effective_date:date,p_reason:reason});
   rq.disabled=false;
   if(error){toast("申請できませんでした: "+error.message,true);return}
   toast((apvWageActive()?"申請しました（本部確認 → 社長の最終承認の順に進みます）":"申請しました（別の人の承認待ち）")+((data.warnings||[]).length?"\n⚠️ "+data.warnings.join("／"):""));render();

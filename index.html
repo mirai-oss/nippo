@@ -7611,16 +7611,17 @@ function bindPayChangeCard(uid){
   done(error,data,data&&data.apply_status==="scheduled"?`承認しました（${data.pay_date||""} 支給分から自動で切り替わります）`:data&&data.apply_status==="blocked_exported"?"承認しましたが未反映です（支給回を選び直してください）":args.p_force_closed&&ym?"個別承認で反映しました。振込データを出し直してください":"承認して反映しました");
  });
  // 2026-11-11 共通承認基盤: 段階つきの申請の操作（権限は DB が判定。押せない人にはボタンが出ない＋押しても DB が止める）
- const apvAct=async(caseId,action,comment,opts)=>sb.rpc("hr_approval_act",{p_case:caseId,p_action:action,p_comment:comment||null,p_opts:opts||{}});
+ const apvAct=async(caseId,action,comment,opts,corpId)=>corpRpc("hr_approval_act",{p_case:caseId,p_action:action,p_comment:comment||null,p_opts:opts||{}},corpId); // 2026-12-16: 会社つきの窓口（hr_approval_act_c）。corpId=その操作の始めに決めた会社
  const apvMsg=d=>(d&&d.message||"記録しました")+((d&&d.warnings||[]).length?"\n⚠️ "+d.warnings.join("／"):"");
  document.querySelectorAll("[data-apv-ok]").forEach(b=>b.onclick=async()=>{
+  const corpId=corpNeed();if(!corpId)return; // 会社の確認は、確認ダイアログより前に
   const fin=b.dataset.apvFinal==="1";
   if(!confirm(fin?"この変更を最終承認しますか？\n承認すると賃金が登録され、スマレジへの同期の対象になります。":"申請の内容を確認しましたか？\n確認を記録します。社長の最終承認が済むまで、賃金は変わりません。"))return;
-  b.disabled=true;let {data,error}=await apvAct(b.dataset.apvOk,"approve");b.disabled=false;
+  b.disabled=true;let {data,error}=await apvAct(b.dataset.apvOk,"approve",null,null,corpId);b.disabled=false;
   if(!error&&data&&data.blocked==="finalized"){
    const why=prompt("この月の給与は確定済みです。自動では上書きしません。\nそれでも反映する場合は、理由を入れてください。\nやめる場合はキャンセル（差し戻して、適用開始日を直してもらうこともできます）。");
    if(!why||!why.trim()){toast("反映していません（給与確定済みの月）",true);render();return}
-   ({data,error}=await apvAct(b.dataset.apvOk,"approve",why.trim(),{force_closed:true}));
+   ({data,error}=await apvAct(b.dataset.apvOk,"approve",why.trim(),{force_closed:true},corpId));
   }
   // 最終承認で登録された行（同期待ち）を、既存の賃金同期（wage_push＝反映後に読み戻して照合）でスマレジへ送る。同期は最終承認のあとだけ
   const row=((typeof payChgRowsCache!=="undefined"&&payChgRowsCache)||[]).find(q=>q.id===b.dataset.apvSrc);
@@ -7630,18 +7631,22 @@ function bindPayChangeCard(uid){
   done(error,data,apvMsg(data));
  });
  document.querySelectorAll("[data-apv-ng]").forEach(b=>b.onclick=async()=>{
+  const corpId=corpNeed();if(!corpId)return; // 会社の確認は、理由の入力より前に
   const why=prompt("却下の理由を入れてください（必須）");if(!why||!why.trim())return;
-  const {data,error}=await apvAct(b.dataset.apvNg,"reject",why.trim());done(error,data,apvMsg(data));
+  const {data,error}=await apvAct(b.dataset.apvNg,"reject",why.trim(),null,corpId);done(error,data,apvMsg(data));
  });
  document.querySelectorAll("[data-apv-ret]").forEach(b=>b.onclick=async()=>{
+  const corpId=corpNeed();if(!corpId)return; // 会社の確認は、理由の入力より前に
   const why=prompt("差し戻しの理由を入れてください（必須）。\n申請した人が内容を直して、再申請できます（本部確認からやり直し）。");if(!why||!why.trim())return;
-  const {data,error}=await apvAct(b.dataset.apvRet,"return",why.trim());done(error,data,apvMsg(data));
+  const {data,error}=await apvAct(b.dataset.apvRet,"return",why.trim(),null,corpId);done(error,data,apvMsg(data));
  });
  document.querySelectorAll("[data-apv-cancel]").forEach(b=>b.onclick=async()=>{
+  const corpId=corpNeed();if(!corpId)return; // 会社の確認は、確認ダイアログより前に
   if(!confirm("この申請を取り下げますか？"))return;
-  const {data,error}=await apvAct(b.dataset.apvCancel,"cancel");done(error,data,apvMsg(data));
+  const {data,error}=await apvAct(b.dataset.apvCancel,"cancel",null,null,corpId);done(error,data,apvMsg(data));
  });
  document.querySelectorAll("[data-apv-resub]").forEach(b=>b.onclick=async()=>{
+  const corpId=corpNeed();if(!corpId)return; // 会社の確認は、入力より前に
   const row=((typeof payChgRowsCache!=="undefined"&&payChgRowsCache)||[]).find(q=>q.id===b.dataset.apvSrc);if(!row){toast("申請が見つかりません。画面を再読み込みしてください",true);return}
   const nv=row.new_value||{};
   const w=prompt(`修正して再申請します（本部確認からやり直しになります）。\n金額（円）を入れてください。いまの申請: ${nv.wage} 円`,String(nv.wage||""));if(w===null)return;
@@ -7649,7 +7654,7 @@ function bindPayChangeCard(uid){
   const d=prompt("適用開始日を入れてください（例 2027-01-01。日給・月給は 1 日）",row.effective_date||"");if(d===null)return;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(d.trim())){toast("適用開始日は 2027-01-01 の形で入れてください",true);return}
   const memo=prompt("直した内容のメモ（任意。そのまま OK でも構いません）","")||"";
-  const {data,error}=await apvAct(b.dataset.apvResub,"resubmit",memo.trim(),{payload:Object.assign({},nv,{wage}),effective_date:d.trim()});done(error,data,apvMsg(data));
+  const {data,error}=await apvAct(b.dataset.apvResub,"resubmit",memo.trim(),{payload:Object.assign({},nv,{wage}),effective_date:d.trim()},corpId);done(error,data,apvMsg(data));
  });
  document.querySelectorAll("[data-paychg-ng]").forEach(b=>b.onclick=async()=>{
   if(!corpNeed())return; // 会社の確認は、理由の入力より前に

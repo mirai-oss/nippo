@@ -7375,9 +7375,10 @@ function bindSyncStatusCard(){
  // 2026-11-18 スマレジにだけある賃金の行（事業所別を含む）を、承認の流れ（本部確認 → 社長の最終承認）で取り込む申請を作る。申請を作っただけでは賃金は変わらず、スマレジへも送らない
  document.querySelectorAll("[data-wext-req]").forEach(b=>b.onclick=async ev=>{
   ev.stopPropagation();
+  if(!corpNeed())return; // 会社の確認は、確認ダイアログより前に
   if(!confirm("スマレジにある、この賃金の行を、管理システムへ取り込む申請を作ります。\n・申請を作っただけでは、賃金は変わりません（本部確認 → 社長の最終承認のあとに反映）\n・スマレジには、再送しません\nよろしいですか？"))return;
   b.disabled=true;
-  const {data,error}=await sb.rpc("hr_wage_external_request",{p_id:b.dataset.wextReq});
+  const {data,error}=await corpRpc("hr_wage_external_request",{p_id:b.dataset.wextReq});
   if(error){b.disabled=false;toast("申請できませんでした: "+error.message,true);return}
   toast("取り込みの申請を作りました（本部確認 → 社長の最終承認の順に進みます）"+((data&&data.warnings||[]).length?"\n⚠️ "+data.warnings.join("／"):""));render();
  });
@@ -8878,6 +8879,7 @@ async function hqAddAffiliationStep(uid,reason){try{await sb.rpc("hq_add_onboard
 //   移行先に既に賃金設定がある人には何もしない（force=true のときだけ同じ区分の行を上書き）。元の賃金が管理システムに無ければ何もしない。失敗しても登録自体は有効。
 async function copyWagesToContract(uid,srcContract,toContract,startDate,force){
  const out={copied:0,skippedStore:0,skipped:null,pushOk:null,error:null};
+ if(!corpActive()){out.skipped="会社が選ばれていないため、賃金のコピーはしていません（会社を選んでから、賃金の画面で入れてください）";return out}
  try{
   const {data:ws,error}=await sb.from("employee_wage_settings").select("*").eq("user_id",uid);
   if(error)throw error;
@@ -8893,7 +8895,7 @@ async function copyWagesToContract(uid,srcContract,toContract,startDate,force){
   for(const w of Object.values(cur)){
    if(w.store_id){out.skippedStore++;continue}
    const date=w.division===2?startDate.slice(0,8)+"01":startDate;
-   const {error:e2}=await sb.rpc("hr_save_wage",{p_user:uid,p_contract:toContract,p_division:w.division,p_store:null,p_wage:w.wage,p_holiday:w.division===0?w.holiday_wage:null,p_date:date});
+   const {error:e2}=await corpRpc("hr_save_wage",{p_user:uid,p_contract:toContract,p_division:w.division,p_store:null,p_wage:w.wage,p_holiday:w.division===0?w.holiday_wage:null,p_date:date});
    if(e2){out.error=e2.message;return out}
    out.copied++;
   }
@@ -9381,9 +9383,10 @@ function bindWageCard(uid){
    if(await payWageRequest(uid,{contract_id:c,division:div,store_id:store,wage:amt,holiday_wage:div===0?hol:null},date,"登録・変更"))render();
    return;
   }
+  if(!corpNeed())return; // 会社の確認は、確認ダイアログより前に
   if(!confirm(`${u.name}さんの賃金をスマレジ（${smLabel(c)}）に反映します。\n${WAGE_DIV[div]} ${yen(amt)}${hol!=null?`（休日 ${yen(hol)}）`:""} ／ ${store?((stores.find(x=>x.id===store)||{}).name+"だけ"):"全事業所共通"}\n${date}から\n\nよろしいですか？`))return;
   b.disabled=true;
-  const {error}=await sb.rpc("hr_save_wage",{p_user:uid,p_contract:c,p_division:div,p_store:store,p_wage:amt,p_holiday:div===0?hol:null,p_date:date});
+  const {error}=await corpRpc("hr_save_wage",{p_user:uid,p_contract:c,p_division:div,p_store:store,p_wage:amt,p_holiday:div===0?hol:null,p_date:date});
   if(error){toast("保存できませんでした: "+error.message,true);b.disabled=false;return}
   await push(c);
  });
@@ -9406,6 +9409,7 @@ function bindWageCard(uid){
  document.querySelectorAll("[data-fotedit]").forEach(b=>b.onclick=()=>{fixedOtEditId=b.dataset.fotedit;render()});
  document.querySelectorAll("[data-fotcancel]").forEach(b=>b.onclick=()=>{fixedOtEditId=null;render()});
  document.querySelectorAll("[data-fotsave]").forEach(b=>b.onclick=async()=>{ // 2026-11-16 固定残業代の保存（基本給・同期は変えない。スマレジへは送らない）
+  if(!corpNeed())return; // 会社の確認は、入力の確認より前に
   const id=b.dataset.fotsave,state=$("fot-state").value,amt=Math.round(Number($("fot-amt").value)),hours=Number($("fot-hours").value);
   if(state==="applied"){
    if(!(amt>=1)){toast("固定残業代の金額（円）を入れてください",true);return}
@@ -9413,7 +9417,7 @@ function bindWageCard(uid){
   }
   if(!confirm(state==="applied"?`固定残業代を ${yen(amt)}（${hours}時間分）として記録します。\n\n・管理システム内の記録だけです（スマレジへは送られません・基本給は変わりません）。\n・45時間分で法定の割増賃金が満たされるとは限りません。給与計算と差額の支払いは今までの処理のままです。\n\nよろしいですか？`:`固定残業代を「なし」として記録します（管理システム内の記録だけ）。よろしいですか？`))return;
   b.disabled=true;
-  const {error}=await sb.rpc("hr_set_fixed_ot",{p_id:id,p_state:state,p_amount:state==="applied"?amt:null,p_minutes:state==="applied"?Math.round(hours*60):2700});
+  const {error}=await corpRpc("hr_set_fixed_ot",{p_id:id,p_state:state,p_amount:state==="applied"?amt:null,p_minutes:state==="applied"?Math.round(hours*60):2700});
   if(error){toast("保存できませんでした: "+error.message,true);b.disabled=false;return}
   fixedOtEditId=null;toast("固定残業代を記録しました（管理システム内のみ・スマレジへは送っていません）");render();
  });
@@ -14208,11 +14212,12 @@ function bindPage(){
     if(!confirm(payMethodConfirmMsg(pmWho,ym,pm)))return;
     const dirty=["eu-bankcode","eu-bankname","eu-branchcode","eu-branchname","eu-acctnum","eu-acctkana"].some(id=>v(id)!==dv(id))||rec.account_type!==accTypeDef; // 口座を書きかえたか
     if(dirty&&needReq){ // 登録済みの口座の変更は、これまでどおり「申請 → 別の人の承認」
+     if(!corpNeed())return;
      const why=prompt("登録済みの振込口座の変更は「申請 → 別の人の承認」が必要です。\n変更の理由を入れてください（例: 本人から口座変更の連絡）。\n承認されるまで、いまの口座のまま振り込みます。");
      if(!why||!why.trim())return;
      const payload={payment_method:rec.payment_method,bank_code:rec.bank_code,bank_name:rec.bank_name,branch_code:rec.branch_code,branch_name:rec.branch_name,account_type:rec.account_type,account_number:rec.account_number,account_holder_kana:rec.account_holder_kana};
      btn.disabled=true;
-     const {error:re}=await sb.rpc("hr_pay_change_request",{p_user:adminDetail,p_kind:"bank_account",p_payload:payload,p_reason:why.trim()});
+     const {error:re}=await corpRpc("hr_pay_change_request",{p_user:adminDetail,p_kind:"bank_account",p_payload:payload,p_reason:why.trim()});
      if(re){btn.disabled=false;toast("申請できませんでした: "+re.message,true);return}
     }else if(dirty){
      const acc={...rec};delete acc.payment_method; // 支払方法は、このあとの切り替えで変える（ここで先に変えると、前の月を固定できない）
@@ -14229,11 +14234,12 @@ function bindPage(){
   }
   // 2026-11-10 夜: 口座の直接編集の禁止フラグが ON で、すでに口座が登録されている人の変更は「申請 → 別の人の承認」に回す（初回の登録は従来どおり）
   if(payChgConfig&&payChgConfig.bank_approval_required&&payChgConfig.bank_direct_ok===false){
+   if(!corpNeed())return;
    const why=prompt("登録済みの振込口座の変更は「申請 → 別の人の承認」が必要です。\n変更の理由を入れてください（例: 本人から口座変更の連絡）。\n承認されるまで、いまの口座のまま振り込みます。");
    if(!why||!why.trim())return;
    const payload={payment_method:rec.payment_method,bank_code:rec.bank_code,bank_name:rec.bank_name,branch_code:rec.branch_code,branch_name:rec.branch_name,account_type:rec.account_type,account_number:rec.account_number,account_holder_kana:rec.account_holder_kana};
    btn.disabled=true;
-   const {data,error:re}=await sb.rpc("hr_pay_change_request",{p_user:adminDetail,p_kind:"bank_account",p_payload:payload,p_reason:why.trim()});
+   const {data,error:re}=await corpRpc("hr_pay_change_request",{p_user:adminDetail,p_kind:"bank_account",p_payload:payload,p_reason:why.trim()});
    btn.disabled=false;
    if(re){toast("申請できませんでした: "+re.message,true);return}
    toast("口座変更を申請しました（別の人の承認待ち。どの支給回から変えるかは承認のときに決まります）"+((data&&data.warnings||[]).length?"\n⚠️ "+data.warnings.join("／"):""));render();return;

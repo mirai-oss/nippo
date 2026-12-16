@@ -1985,7 +1985,7 @@ async function render(){
  else if(page==="admin")body=await adminView();
  else if(page==="settings")body=await settingsView();
  $("app").innerHTML=(embedMode?"":`<header><b>日報・週報システム</b><span style="font-size:12px">${esc(me.name)}（${ROLE_NAME[me.role]||""}）</span>${corpBarHtml()}</header>`)+`<main>${body}</main>`;
- corpBarBind();
+ corpLoad();
  bindPage();
  navSync(); // v2.6.22 ブラウザの「戻る」で1つ前の画面に戻れるようにする
 }
@@ -7445,11 +7445,20 @@ async function loadPayChangeInfo(uid){
 // ===== 会社の選択（24番① 2026-12-16 担当B）: 賃金の処理は「どの会社の処理か」を添えて、会社つきの窓口（末尾 _c）へ送る =====
 // 守りの本体はサーバー（窓口の中で、扱える会社か・賃金の会社と同じかを毎回確かめる）。ここは選んだ会社を送るだけ。
 //  ・ポータルの中（?embed=1）: ポータルの会社の切り替え（window.parent.getActiveCorp）を使う。「全グループ」は処理を止める。
-//  ・単独で開いたとき: 画面の上の会社の選択（タブごとに sessionStorage に覚える。次回ログインの初期値ではない）。
+//  ・単独で開いたとき: 画面の上の会社の選択（タブごとに sessionStorage。ログインした人の印つき・一覧に無い会社は未選択に戻す・ログアウトで消す）。
+// ※ 「今までの関数へ戻る」動き（corpRpc の PGRST202 の分岐）は、窓口が本番に入るまでの仮の作り。5つの入口の切り替えが終わったら消す（計画書 §9）。
 let switchCorps=null,switchCorpsLoading=false;
+function corpEligible(){return !embedMode&&!!me&&(["CEO","HQ"].includes(me.role)||!!me.is_master)}
+function corpClear(){try{sessionStorage.removeItem("ns_corp")}catch(e){}switchCorps=null}
 function corpActive(){
  try{if(embedMode&&window.parent&&window.parent!==window&&typeof window.parent.getActiveCorp==="function"){const c=window.parent.getActiveCorp();return c&&c.mode==="corp"&&c.corporation_id?{id:c.corporation_id,name:c.name||""}:null}}catch(e){}
- try{const v=JSON.parse(sessionStorage.getItem("ns_corp")||"null");if(v&&v.id)return v}catch(e){}
+ try{
+  const v=JSON.parse(sessionStorage.getItem("ns_corp")||"null");
+  if(!v||!v.id)return null;
+  if(!me||v.uid!==me.id){sessionStorage.removeItem("ns_corp");return null}            // 同じタブで別の人が入ったとき
+  if(switchCorps&&!switchCorps.some(c=>c.id===v.id)){sessionStorage.removeItem("ns_corp");return null} // 扱える会社の一覧に無い
+  return v;
+ }catch(e){}
  return null;
 }
 function corpNeed(){const c=corpActive();if(!c){toast("会社を選んでください（"+(embedMode?"ポータル上部の会社の切り替え":"画面の上の会社の選択")+"）。「全グループ」のままでは賃金の処理はできません",true);return null}return c.id}
@@ -7460,23 +7469,22 @@ async function corpRpc(name,args){
  if(r.error&&(r.error.code==="PGRST202"||/Could not find the function/i.test(r.error.message||"")))return sb.rpc(name,args);
  return r;
 }
-async function corpLoadList(){
- if(switchCorps||switchCorpsLoading||embedMode||!me||!["CEO","HQ"].includes(me.role))return;
+// 画面全体は描き直さない（入力中の文字が消えないように）。上の会社の選択の場所だけを差し込む
+function corpSlotFill(){
+ const slot=document.getElementById("corp-slot");if(!slot||!switchCorps||!switchCorps.length)return;
+ const cur=corpActive();
+ slot.innerHTML=`会社: <select id="corp-sel" style="font-size:12px"><option value=""${cur?"":" selected"}>選んでください</option>${switchCorps.map(c=>`<option value="${esc(c.id)}"${cur&&cur.id===c.id?" selected":""}>${esc(c.name)}</option>`).join("")}</select>`;
+ const e=document.getElementById("corp-sel");
+ e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.id===e.value);if(c&&me)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.id,name:c.name,uid:me.id}));else sessionStorage.removeItem("ns_corp")};
+}
+async function corpLoad(){
+ if(switchCorpsLoading||!corpEligible())return;
+ if(switchCorps){corpSlotFill();return}
  switchCorpsLoading=true;
  try{const {data,error}=await sb.rpc("my_switchable_corps");switchCorps=error?[]:(data||[])}catch(e){switchCorps=[]}
- switchCorpsLoading=false;render();
+ switchCorpsLoading=false;corpSlotFill();
 }
-function corpBarHtml(){
- if(embedMode||!me||!["CEO","HQ"].includes(me.role))return "";
- if(!switchCorps){corpLoadList();return ""}
- if(!switchCorps.length)return "";
- const cur=corpActive();
- return `<span style="font-size:12px;margin-left:8px">会社: <select id="corp-sel" style="font-size:12px"><option value=""${cur?"":" selected"}>選んでください</option>${switchCorps.map(c=>`<option value="${esc(c.id)}"${cur&&cur.id===c.id?" selected":""}>${esc(c.name)}</option>`).join("")}</select></span>`;
-}
-function corpBarBind(){
- const e=document.getElementById("corp-sel");if(!e)return;
- e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.id===e.value);if(c)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.id,name:c.name}));else sessionStorage.removeItem("ns_corp")};
-}
+function corpBarHtml(){return corpEligible()?'<span id="corp-slot" style="font-size:12px;margin-left:8px"></span>':""}
 // 支給回の表示と選択（open=まだ出力していない／exported=振込データ出力済み＝この回から変えるには個別の確認・承認）
 function payRunLabel(r){return `${r.year_month} 月分（${r.pay_date} 支給）${r.state==="exported"?"※振込データ出力済み":""}`}
 function payRunOptions(sel){
@@ -7486,6 +7494,7 @@ function payRunOptions(sel){
 // ④ 賃金の直接編集の禁止フラグが ON で、初期登録・入社手続き中でない契約は「申請 → 別の人の承認」に回す
 function payWageNeedsRequest(c){return !!(payChgConfig&&payChgConfig.wage_approval_required&&!((payChgConfig.wage_direct_contracts||[]).includes(c)))}
 async function payWageRequest(uid,payload,date,what){
+ if(!corpNeed())return false; // 会社の確認は、理由を入れてもらう前に
  const why=prompt(apvWageActive()?`賃金の${what}は「申請 → 本部確認 → 社長の最終承認」が必要です。\n理由を入れてください（例: 2027 年 1 月の昇給）。\n最終承認が済むまで、賃金は変わりません（スマレジにも送りません）。`:`賃金の${what}は「申請 → 別の人の承認」が必要です。\n理由を入れてください（例: 2027 年 1 月の昇給）。\n承認されるまで、賃金は変わりません（スマレジにも送りません）。`);
  if(!why||!why.trim())return false;
  const {data,error}=await corpRpc("hr_pay_change_request",{p_user:uid,p_kind:"wage",p_payload:payload,p_effective_date:date,p_reason:why.trim()});
@@ -7541,6 +7550,7 @@ function payChangeCardHtml(info,smInfo){
 function bindPayChangeCard(uid){
  const done=(error,data,okMsg)=>{if(error){toast("できませんでした: "+error.message,true);return false}if(data&&data.ok===false){toast(data.error||"反映できませんでした",true);return false}toast(okMsg);render();return true};
  document.querySelectorAll("[data-paychg-ok]").forEach(b=>b.onclick=async()=>{
+  if(!corpNeed())return; // 会社の確認は、確認・理由の入力より前に
   const runSel=document.querySelector(`[data-paychg-run="${b.dataset.paychgOk}"]`),ym=runSel?runSel.value:null;
   const args={p_request:b.dataset.paychgOk,p_approve:true};
   if(runSel&&!ym){toast("どの支給回から新しい口座にするかを選んでから、承認してください",true);return}
@@ -7607,6 +7617,7 @@ function bindPayChangeCard(uid){
   const {data,error}=await apvAct(b.dataset.apvResub,"resubmit",memo.trim(),{payload:Object.assign({},nv,{wage}),effective_date:d.trim()});done(error,data,apvMsg(data));
  });
  document.querySelectorAll("[data-paychg-ng]").forEach(b=>b.onclick=async()=>{
+  if(!corpNeed())return; // 会社の確認は、理由の入力より前に
   const why=prompt("却下の理由を入れてください");if(!why||!why.trim())return;
   const {data,error}=await corpRpc("hr_pay_change_review",{p_request:b.dataset.paychgNg,p_approve:false,p_reason:why.trim()});done(error,data,"却下しました（何も変わっていません）");
  });
@@ -7628,6 +7639,7 @@ function bindPayChangeCard(uid){
  });
  const rq=$("paychg-wage-req");
  if(rq)rq.onclick=async()=>{
+  if(!corpNeed())return; // 会社の確認は、入力の確認より前に
   const wage=Number($("paychg-wage").value),date=$("paychg-date").value,reason=($("paychg-reason").value||"").trim();
   if(!Number.isInteger(wage)||wage<=0){toast("金額（円）を入れてください",true);return}
   if(!date){toast("適用開始日を選んでください",true);return}
@@ -12556,7 +12568,7 @@ function bindPage(){
  if($("godash"))$("godash").onclick=()=>{page="dash";render()}; // v2.0
  if($("dperiod"))$("dperiod").onchange=e=>{dashPeriod=e.target.value;render()};
  if($("dmetric"))$("dmetric").onchange=e=>{dashMetric=e.target.value;render()};
- if($("logoutbtn"))$("logoutbtn").onclick=async()=>{await sb.auth.signOut();me=null;renderLogin()};
+ if($("logoutbtn"))$("logoutbtn").onclick=async()=>{await sb.auth.signOut();corpClear();me=null;renderLogin()};
  if($("submitbtn"))$("submitbtn").onclick=submitReport;
  if($("savedraft"))$("savedraft").onclick=saveDraft;
  if($("dash-refetch"))$("dash-refetch").onclick=async()=>{ // v2.6.72 日報・週報スコアカードの再取得

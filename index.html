@@ -2718,7 +2718,7 @@ async function submitReport(){
   +(nowOverdue?"／⚠️ 提出期限（対象期間の翌火曜16:00）を過ぎているため、期限超過として記録されました":""),nowOverdue);
  form={};editId=null;page="home";render();
 }
-// v2.6.2 日報・週報をLark用のテキストに整形
+// v2.6.2 日報・週報をLark用のテキストに整形（項目ごとの上限は3000字。以前は400字で、長い日報コメントが Slack で途中で切れていた）
 function reportToText(rp){
  const fmt=rp.kind==="weekly"?weeklyFmt():fmtAll(me.role);
  const store=(me.stores[0]&&me.stores[0].name)||"";
@@ -2736,7 +2736,7 @@ function reportToText(rp){
   else if(Array.isArray(v))s=v.join("、");
   else s=String(v);
   s=s.trim();if(!s)return;
-  t+=`\n\n【${f.label}】\n${s.length>400?s.slice(0,400)+"…":s}`;
+  t+=`\n\n【${f.label}】\n${s.length>3000?s.slice(0,3000)+"…":s}`;
  });
  return t;
 }

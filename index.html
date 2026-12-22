@@ -13062,7 +13062,7 @@ function bindPage(){
  document.querySelectorAll("[data-payhide]").forEach(b=>b.onclick=async()=>{ // 2026-08-30続き3
   const uid=b.dataset.payhide;
   b.disabled=true;
-  const {error}=await sb.from("sf_payroll_hidden").upsert({user_id:uid,year_month:payMonth,hidden_by:me.id},{onConflict:"user_id,year_month"});
+  const {error}=await sb.from("sf_payroll_hidden").upsert({user_id:uid,year_month:payMonth,hidden_by:me.id}); // 2026-12-22 担当D: 鍵が（人,月,会社）に変わるため onConflict は指定しない（既定＝主キーで重なりを見る。会社はDBのトリガーが全部の会社に入れる。旧DBでも通る）
   b.disabled=false;
   if(error){toast("エラー: "+error.message,true);return}
   toast("この月は非表示にしました");render();

@@ -574,6 +574,7 @@ let dashPeriod="d7",dashMetric="rate"; // v2.0 ダッシュボード
 let chatQ="",tskQ="",chatMeta={}; // v2.1 検索・メッセージ操作
 let chatReply=null,chatInvite=false,chatInviteSel=[]; // v2.2 返信・招待
 let permMatrix=null,permUserSel=null,permUserVals=null,permUsersCache=null; // v2.4 権限設定
+let rcStoreCorp=null; // 法人の切り分け: 店→会社（応募の一覧を選んだ会社で絞るため）
 let rcList=null,rcSeg="active",rcQ="",rcDetail=null,rcForms=null,applyFormDef=null; // v2.5 応募者管理
 let rcFunnel=false,rcFunnelAll=false,rcExitFocus=false; // 2026-11-10 Phase 4: 離脱集計タブ／離脱の記録カードへ注目
 let rcCal=false,rcCalMonth=null,rcCalDay=null; // B-7 面接カレンダー（月表示・日クリックで当日一覧）
@@ -1807,7 +1808,7 @@ async function recruitUnreadCount(){
   if(!can("recruit"))return 0;
   const since=new Date(Date.now()-90*864e5).toISOString();
   const {data:as}=await sb.from("applicants")
-   .select("id,form_received_at,msg_received_at,line_linked_at")
+   .select("id,store_id,form_received_at,msg_received_at,line_linked_at")
    .or(`form_received_at.gte.${since},msg_received_at.gte.${since},line_linked_at.gte.${since}`)
    .limit(500);
   if(!as||!as.length)return 0;
@@ -1815,7 +1816,7 @@ async function recruitUnreadCount(){
    .eq("user_id",me.id).in("applicant_id",as.map(a=>a.id));
   const read={};(rr||[]).forEach(x=>read[x.applicant_id]=new Date(x.read_at).getTime());
   const isNew=(t,r)=>!!(t&&new Date(t).getTime()>r);
-  return as.filter(a=>{const r=read[a.id]||0;
+  return (await rcByCorp(as)).filter(a=>{const r=read[a.id]||0;
    return isNew(a.form_received_at,r)||isNew(a.msg_received_at,r)||isNew(a.line_linked_at,r)}).length;
  }catch(e){return 0}
 }
@@ -5629,6 +5630,13 @@ function recruitCalendarView(){
  }
  return h;
 }
+// 法人の切り分け: 会社を選んでいるときは、その会社の店の応募者と、応募先の店が未定の応募者だけにする（一覧と未読の数で同じものを使う）。
+//   これは見やすさのための絞り込みで、守りではない（他の会社の人に見せない守りは、表の鍵で別に入れる）。
+async function rcByCorp(list){
+ const c=corpActive();if(!c)return list;
+ if(!rcStoreCorp){const {data:sc,error:se}=await sb.from("stores").select("id,corporation_id");if(se||!sc)return list;rcStoreCorp={};sc.forEach(x=>{rcStoreCorp[x.id]=x.corporation_id})}
+ return list.filter(a=>!a.store_id||!rcStoreCorp[a.store_id]||rcStoreCorp[a.store_id]===c.id);
+}
 async function recruitView(){
  if(!can("recruit"))return `<p class="muted">このページを表示する権限がありません。</p>`;
  try{await sb.from("applicants").delete().in("status",["rejected","declined"]).lt("status_changed_at",new Date(Date.now()-365*864e5).toISOString());}catch(e){}
@@ -5660,6 +5668,9 @@ async function recruitView(){
   rcMsgs=ms||[];rcSimilar=sim.data||[];rcPast=past.data||[];
   return recruitDetailView();
  }
+ // 詳細画面(rcDetail)は通知のリンクから直接開くので、上で先に返す（絞り込まない）。
+ const rcCorp=corpActive();
+ rcList=await rcByCorp(rcList);
  if(rcJobs)return await recruitJobsView(); // v2.6.16 求人タイトルの登録
  if(rcCal)return recruitCalendarView(); // B-7 面接カレンダー
  if(rcFunnel)return await recruitFunnelView(); // 2026-11-10 Phase 4 離脱集計
@@ -5702,6 +5713,7 @@ async function recruitView(){
  const fAll=rcList.filter(match); // v2.5.4 集計は絞り込み条件に連動
  const AREAS=(()=>{const base=["恵比寿","本店","川崎","新横浜","田町","三田","新橋","芝"];const found={};rcList.forEach(a=>{const v=rcAreaOf(a).split("、")[0].split(",")[0].trim();if(v&&v.length<=12)found[v]=(found[v]||0)+1});const extra=Object.keys(found).filter(v=>!base.includes(v)).sort((x,y)=>found[y]-found[x]).slice(0,8);return base.concat(extra)})();
  let h=`<h2>📥 応募者管理</h2>`;
+ if(rcCorp)h+=`<div class="info" style="margin-top:-4px">🏢 <b>${esc(rcCorp.name||"選んだ会社")}</b> の店の応募者と、応募先の店が未定の応募者を表示しています。求人費用と離脱集計は、全部の会社の合計です。</div>`;
  // 2026-08-28 LINE接続が切れていたら一覧の一番上で警告（設定画面を開かなくても気づけるように）
  if(lineHealthOk===false)h+=`<div class="alert" style="background:#fef2f2;border-left:4px solid #c0392b">⚠️ <b>求人用LINEに接続できませんでした</b>（${esc(lineHealthErr)}）。応募者へのLINE送信ができない可能性があります。設定 →「💚 求人用LINEの連携」で確認してください。</div>`;
  h+=`<div class="card" style="padding:10px 12px;display:flex;justify-content:flex-end"><button class="btn sm sub" id="rc-cal-open">📅 面接カレンダー</button>${can("recruit_all")?`<button class="btn sm sub" id="rc-funnel-open" style="margin-left:6px">📊 離脱集計</button>`:""}</div>`;
@@ -7485,7 +7497,7 @@ function corpSlotFill(){
  const cur=corpActive();
  slot.innerHTML=`会社: <select id="corp-sel" style="font-size:12px"><option value=""${cur?"":" selected"}>選んでください</option>${switchCorps.map(c=>`<option value="${esc(c.corporation_id)}"${cur&&cur.id===c.corporation_id?" selected":""}>${esc(c.name)}</option>`).join("")}</select>`;
  const e=document.getElementById("corp-sel");
- e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.corporation_id===e.value);if(c&&me)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.corporation_id,name:c.name,uid:me.id}));else sessionStorage.removeItem("ns_corp")};
+ e.onchange=()=>{const c=(switchCorps||[]).find(x=>x.corporation_id===e.value);if(c&&me)sessionStorage.setItem("ns_corp",JSON.stringify({id:c.corporation_id,name:c.name,uid:me.id}));else sessionStorage.removeItem("ns_corp");if(page==="recruit"&&!rcDetail)render();updateDots()};
 }
 async function corpLoad(){
  if(switchCorpsLoading||!corpEligible())return;
@@ -12613,6 +12625,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>goToPage(b.data
 window.addEventListener("message",e=>{
  if(e.origin!=="https://mirai-oss.github.io")return; // 送信元を統合ポータルシェルに限定
  const d=e.data;
+ if(d&&d.type==="ns-active-corp"){if(me){if(page==="recruit"&&!rcDetail)render();if(!me.docsOnly)updateDots()}return} // ポータルの会社の切り替え→応募の一覧を描き直す
  if(!d||d.type!=="nsPortalSetTab")return;
  const p=d.tab;
  if(!me||!DEEPLINK_PAGES.includes(p))return; // ログイン前・未知のページキーは無視

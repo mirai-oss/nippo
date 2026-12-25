@@ -1904,6 +1904,8 @@ async function loadMe(uid,opts){
  //   本人のuser_stores行にひもづく店舗は、is_activeに関わらずそのまま解決する。
  const {data:myStoreRows}=myIds.length?await sb.from("stores").select("id,name").in("id",myIds).order("sort_order"):{data:[]};
  me={...u,stores:myStoreRows||[],features:fmap};
+ me.viewStores=me.stores; // 2026-12-25 見るだけのお店（会社の全店を見られる印のあるチーム長は、担当店のほかも含む。日報・シフト・承認は me.stores のまま）
+ if(u.role==="TEAM"){try{const {data:vs}=await sb.rpc("my_view_store_ids");const vids=[...new Set([...me.stores.map(s=>s.id),...(vs||[])])];if(vids.length>me.stores.length)me.viewStores=stores.filter(s=>vids.includes(s.id))}catch(e){}}
  hrRetireReady=false; // 2026-10-03追加: 退職申請テーブルがあるか確認（管理者系のみ）
  if(me.is_master||["TENCHO","TEAM","HQ","CEO"].includes(me.role)){
   try{const {error:rtErr}=await sb.from("hr_change_requests").select("id",{count:"exact",head:true}).limit(1);hrRetireReady=!rtErr}catch(e){hrRetireReady=false}
@@ -2791,7 +2793,7 @@ const manualCanEditItem=m=>{
 };
 async function checkView(){
  if(!ckDate)ckDate=todayStr();
- const myStores=me.stores&&me.stores.length?me.stores:[];
+ const myStores=me.viewStores||me.stores||[];
  const pickable=ckCanManage()?stores:myStores;
  if(!ckStore||!pickable.find(s=>s.id===ckStore))ckStore=pickable[0]?pickable[0].id:null;
  let h=`<h2>☑️ 店舗チェック</h2>`;
@@ -3001,7 +3003,7 @@ async function manualsView(){
   return manualBlockEditorHtml();
  }
  const fullAdmin=manualFullAdmin();
- const pickable=fullAdmin?stores:(me.stores||[]); // v2.6.33のckCanManageと同じ考え方: 本部権限は全店舗を選べる
+ const pickable=fullAdmin?stores:(me.viewStores||me.stores||[]); // v2.6.33のckCanManageと同じ考え方: 本部権限は全店舗を選べる
  if(!pickable.length&&!canEdit)return `<h2>📎 マニュアル</h2><p class="muted">所属店舗がありません。本部までお問い合わせください。</p>`;
  if(!mvStore||!(pickable.find(s=>s.id===mvStore)||(fullAdmin&&(mvStore==="HQ"||mvStore==="COMMON"))))mvStore=pickable[0]&&pickable[0].id;
  if(mvViewId){ // v2.6.61 本文（部品）を組んだマニュアルの閲覧

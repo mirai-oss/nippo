@@ -108,6 +108,31 @@
   .manual-photo{width:100%;max-width:100%;height:220px;object-fit:cover;border-radius:10px;margin-top:8px;display:block;cursor:zoom-in;border:1px solid var(--line)}
   .manual-step{border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0;background:#fafafa}
   .manual-step .steplabel{display:inline-block;background:var(--blue);color:#fff;font-weight:600;font-size:12px;padding:3px 12px;border-radius:20px}
+  /* 2026-12-25 商品マニュアル（レシピ）: 料理の本のように、写真・材料・作り方だけを見せる */
+  .rcgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px;margin-top:14px}
+  .rcgrid>div{cursor:pointer;font-size:15px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+  .rcgrid .pic{display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;background:#eeece8;color:#8a857d;font-size:12px;font-weight:400;border-radius:4px;overflow:hidden;margin-bottom:6px}
+  .rcgrid .pic img{width:100%;height:100%;object-fit:cover}
+  .rcgrid small{display:block;font-weight:400;color:#7a746b}
+  .rcp{background:#fff;border:1px solid var(--line);border-radius:4px;padding:18px 16px 24px;color:#26221d}
+  .rcp h2{font-size:21px;margin:0 0 12px}
+  .rcp h3{font-size:15px;margin:24px 0 0;padding-bottom:5px;border-bottom:2px solid #26221d}
+  .rcp h3 span{font-weight:400;color:#7a746b;margin-left:8px;font-size:13px}
+  .rcp .big{display:block;width:100%;border-radius:4px;margin-bottom:8px;cursor:zoom-in}
+  .rcp .ing{display:flex;justify-content:space-between;gap:14px;padding:9px 2px;border-bottom:1px solid #e8e4dd;font-size:15px}
+  .rcp .ing span:last-child{flex:none;max-width:50%;text-align:right;font-weight:600}
+  .rcp .how{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:14px 0;border-bottom:1px solid #e8e4dd;font-size:15px;line-height:1.75}
+  .rcp .how b{font-size:18px;line-height:1.45}
+  .rcp .how p,.rcp .pt p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+  .rcp .how img{grid-column:2;width:100%;border-radius:4px;cursor:zoom-in}
+  .rcp .pt{margin-top:20px;padding:10px 14px;border-left:3px solid #d98a1f;background:#faf8f4;font-size:15px;line-height:1.7}
+  .rced label.t{display:block;font-size:13px;font-weight:600;margin:18px 0 4px}
+  .rced .ln{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  .rced .ln input{margin:0;min-width:0}
+  .rced .ln .n{flex:1}.rced .ln .a{flex:0 0 34%}
+  .rced .rm{flex:none;border:1px solid var(--line);background:#fff;color:#7a746b;border-radius:6px;min-width:40px;height:40px;cursor:pointer;font-size:16px}
+  .rced .st{border-top:1px solid var(--line);padding:12px 0}
+  .rced .st textarea{margin:0}
   #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:999;display:none;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
   #lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
   /* v1.6 フォームデザイナー */
@@ -2995,11 +3020,144 @@ function manualDecoBarHtml(b,i){
   ${b.color?`<span class="chip" data-bcolorclear="${i}" style="font-size:11px">既定色に戻す</span>`:""}
  </div>`;
 }
+// ===== 2026-12-25 商品マニュアル（レシピ） =====
+//   同じ manual_items に category="商品マニュアル" で持つ。中身は決まった部品だけ:
+//   photo（盛り付け写真）/ ingredients（材料と量）/ steps（作り方）/ text role=point（盛り付け・注意）/ video
+//   店の iPad（ns-portal の floor.html）にも同じ中身が出る。盛り付け写真＝最初の写真。部品の形を変えるときは floor-api の recipeOut も直す
+const RCP="商品マニュアル";
+let mvTab=null,rcEd=null,rcEdWas="",rcNew=false;
+const rcCanEdit=m=>manualFullAdmin()||(manualCanEditAny()&&m.store_id&&(me.stores||[]).some(s=>s.id===m.store_id));
+const rcPhoto=m=>((m.content||[]).find(b=>b.type==="photo"&&(b.urls||[]).length)||{urls:[]}).urls[0]||null;
+const rcScope=m=>m.store_id?((stores.find(s=>s.id===m.store_id)||{}).name||"お店"):"全店共通";
+function recipeHtml(m){
+ const c=m.content||[],of=t=>c.filter(b=>b.type===t);
+ let h=`<div class="rcp"><h2>${esc(m.label)}</h2>`;
+ of("photo").forEach(b=>(b.urls||[]).forEach(u=>{h+=`<img class="big" src="${esc(u)}" data-lightbox="${esc(u)}" alt="">`}));
+ of("ingredients").forEach(b=>{const l=(b.items||[]).filter(x=>x.name);if(l.length)h+=`<h3>材料${b.yield?`<span>${esc(b.yield)}</span>`:""}</h3>`+l.map(x=>`<div class="ing"><span>${esc(x.name)}</span><span>${esc(x.qty||"")}</span></div>`).join("")});
+ const st=of("steps").flatMap(b=>b.items||[]).filter(x=>x.text||x.photo_url);
+ if(st.length)h+=`<h3>作り方</h3>`+st.map((x,i)=>`<div class="how"><b>${i+1}</b><p>${esc(x.text||"")}</p>${x.photo_url?`<img src="${esc(x.photo_url)}" data-lightbox="${esc(x.photo_url)}" alt="">`:""}</div>`).join("");
+ c.filter(b=>b.type==="text"||b.type==="heading").forEach(b=>{if((b.text||"").trim())h+=b.role==="point"?`<div class="pt"><b>盛り付け・注意</b><p>${esc(b.text)}</p></div>`:b.type==="heading"?`<h3>${esc(b.text)}</h3>`:`<p style="white-space:pre-wrap">${esc(b.text)}</p>`});
+ of("video").forEach(b=>{if(/^https:\/\//.test(b.url||""))h+=`<p style="margin-top:16px"><a href="${esc(b.url)}" target="_blank" rel="noopener">動画を見る</a></p>`});
+ if(!c.length)h+=`<p class="muted">まだ中身がありません</p>`;
+ return h+`</div>`;
+}
+function rcLoad(m){ // 保存してある部品 → 入力欄の形
+ const c=m.content||[],one=(t,f)=>c.find(b=>b.type===t&&(!f||f(b)));
+ const ing=one("ingredients")||{},pt=one("text",b=>b.role==="point"),v=one("video");
+ return {label:m.label||"",store:m.store_id||"",photos:c.filter(b=>b.type==="photo").flatMap(b=>b.urls||[]),yield:ing.yield||"",ing:(ing.items||[]).map(x=>({name:x.name||"",qty:x.qty||""})),
+  steps:c.filter(b=>b.type==="steps").flatMap(b=>b.items||[]).map(x=>({text:x.text||"",photo_url:x.photo_url||null})),point:pt?pt.text||"":"",video:v?v.url||"":"",
+  rest:c.filter(b=>(b.type==="text"||b.type==="heading")&&b.role!=="point")};
+}
+function rcContent(e){
+ const ing=e.ing.filter(x=>x.name.trim()).map(x=>({name:x.name.trim(),qty:x.qty.trim()})),st=e.steps.filter(x=>x.text.trim()||x.photo_url).map(x=>({text:x.text.trim(),...(x.photo_url?{photo_url:x.photo_url}:{})}));
+ return [...(e.photos.length?[{type:"photo",urls:e.photos}]:[]),...(ing.length?[{type:"ingredients",yield:e.yield.trim(),items:ing}]:[]),...(st.length?[{type:"steps",items:st}]:[]),
+  ...(e.point.trim()?[{type:"text",role:"point",text:e.point.trim()}]:[]),...e.rest,...(e.video.trim()?[{type:"video",url:e.video.trim()}]:[])];
+}
+function rcCollect(){ // 入力中の文字を rcEd に移す（描き直す前に必ず呼ぶ）
+ const v=id=>$(id)?$(id).value:"";
+ if(!rcEd||!$("rc-label"))return;
+ Object.assign(rcEd,{label:v("rc-label"),yield:v("rc-yield"),point:v("rc-point"),video:v("rc-video")});if($("rc-store"))rcEd.store=v("rc-store");
+ rcEd.ing.forEach((x,i)=>{x.name=v("rc-in"+i);x.qty=v("rc-iq"+i)});rcEd.steps.forEach((x,i)=>{x.text=v("rc-st"+i)});
+}
+function rcEditorHtml(m){
+ if(!rcEd){rcEd=rcLoad(m);if(!rcEd.ing.length)rcEd.ing=[{name:"",qty:""},{name:"",qty:""},{name:"",qty:""}];if(!rcEd.steps.length)rcEd.steps=[{text:"",photo_url:null}];rcEdWas=JSON.stringify(rcEd)}
+ const e=rcEd;
+ return `<span class="back" id="rc-back">← 商品マニュアルへ戻る</span>
+ <div class="rced card"><b style="font-size:16px">${m.is_draft?"商品マニュアルを作る":"商品マニュアルを直す"}</b>
+ <label class="t" for="rc-label">料理の名前</label><input type="text" id="rc-label" maxlength="80" value="${esc(e.label)}" style="margin:0">
+ <p class="muted" style="margin:4px 0 0">コースの料理と同じ名前にすると、店の iPad で、その料理に写真と作り方が付きます</p>
+ ${manualFullAdmin()?`<label class="t" for="rc-store">使うお店</label><select class="inp" id="rc-store" style="margin:0"><option value="">全店共通</option>${stores.map(s=>`<option value="${s.id}"${e.store===s.id?" selected":""}>${esc(s.name)}</option>`).join("")}</select>`:""}
+ <label class="t">盛り付けの写真（1枚目が iPad に出ます）</label>
+ <div class="photo-grid" style="margin-top:0">${e.photos.map((u,i)=>`<div class="ph"><img src="${esc(u)}" alt=""><span class="del" data-rcphdel="${i}">×</span></div>`).join("")}<label class="addph">＋<input type="file" accept="image/*" multiple id="rc-ph" style="display:none"></label></div>
+ <label class="t">材料と量</label>
+ <input type="text" id="rc-yield" maxlength="40" value="${esc(e.yield)}" placeholder="何人分・何皿分（例: 1皿分）" style="margin:0 0 6px">
+ ${e.ing.map((x,i)=>`<div class="ln"><input class="n" type="text" id="rc-in${i}" maxlength="80" value="${esc(x.name)}" placeholder="材料" aria-label="材料 ${i+1}"><input class="a" type="text" id="rc-iq${i}" maxlength="40" value="${esc(x.qty)}" placeholder="量" aria-label="量 ${i+1}"><button class="rm" type="button" data-rcidel="${i}" aria-label="この材料を消す">×</button></div>`).join("")}
+ <button class="btn sm sub" type="button" id="rc-iadd" style="margin:2px 0 0">材料を足す</button>
+ <label class="t">作り方</label>
+ ${e.steps.map((x,i)=>`<div class="st"><div class="ln"><b style="flex:1">${i+1}</b>${i?`<button class="rm" type="button" data-rcup="${i}" aria-label="上へ">↑</button>`:""}<button class="rm" type="button" data-rcsdel="${i}" aria-label="この手順を消す">×</button></div>
+  <textarea id="rc-st${i}" rows="3" maxlength="1000" placeholder="1つの動作ずつ書く" aria-label="手順 ${i+1}">${esc(x.text)}</textarea>
+  ${x.photo_url?`<div class="photo-grid"><div class="ph"><img src="${esc(x.photo_url)}" alt=""><span class="del" data-rcspdel="${i}">×</span></div></div>`:`<label class="btn sm sub" style="display:inline-block;margin-top:6px"><span>写真を付ける</span><input type="file" accept="image/*" data-rcsp="${i}" style="display:none"></label>`}</div>`).join("")}
+ <button class="btn sm sub" type="button" id="rc-sadd" style="margin:0">手順を足す</button>
+ <label class="t" for="rc-point">盛り付け・注意（無ければ空のまま）</label><textarea id="rc-point" rows="3" maxlength="2000">${esc(e.point)}</textarea>
+ <label class="t" for="rc-video">動画のアドレス（無ければ空のまま）</label><input type="text" inputmode="url" id="rc-video" value="${esc(e.video)}" placeholder="https://" style="margin:0">
+ <button class="btn" type="button" id="rc-save" style="margin-top:20px">${m.is_draft?"保存して、お店に出す":"保存する"}</button>
+ ${m.is_draft?`<button class="btn sub" type="button" id="rc-draft">下書きで保存</button>`:""}
+ <button class="btn sm sub" type="button" id="rc-off" style="margin-top:14px;color:var(--red)">この商品マニュアルを消す</button></div>`;
+}
+// スマホの写真は大きいので、長い辺1600までに縮めてから送る（縮められないときは元のまま）
+async function rcUpload(f){
+ let up=f;
+ try{const bm=await createImageBitmap(f),k=Math.min(1,1600/Math.max(bm.width,bm.height)),cv=document.createElement("canvas");cv.width=Math.round(bm.width*k);cv.height=Math.round(bm.height*k);cv.getContext("2d").drawImage(bm,0,0,cv.width,cv.height);
+  const bl=await new Promise(ok=>cv.toBlob(ok,"image/jpeg",.85));if(bl)up=new File([bl],"photo.jpg",{type:"image/jpeg"})}catch(e){}
+ return uploadManualFile(up);
+}
+function rcBindEditor(m){
+ const box=$("rcbox"),redraw=()=>{box.innerHTML=rcEditorHtml(m);rcBindEditor(m)},on=(sel,fn)=>box.querySelectorAll(sel).forEach(el=>fn(el));
+ const close=()=>{rcEd=null;mvEditId=null;manualItems=null;render()};
+ $("rc-back").onclick=()=>{rcCollect();if(JSON.stringify(rcEd)!==rcEdWas&&!confirm("保存していない変更があります。保存しないで戻りますか？"))return;close()};
+ $("rc-iadd").onclick=()=>{rcCollect();rcEd.ing.push({name:"",qty:""});redraw();$("rc-in"+(rcEd.ing.length-1)).focus()};
+ $("rc-sadd").onclick=()=>{rcCollect();rcEd.steps.push({text:"",photo_url:null});redraw();$("rc-st"+(rcEd.steps.length-1)).focus()};
+ on("[data-rcidel]",b=>b.onclick=()=>{rcCollect();rcEd.ing.splice(+b.dataset.rcidel,1);redraw()});
+ on("[data-rcsdel]",b=>b.onclick=()=>{rcCollect();rcEd.steps.splice(+b.dataset.rcsdel,1);redraw()});
+ on("[data-rcup]",b=>b.onclick=()=>{rcCollect();const i=+b.dataset.rcup;[rcEd.steps[i-1],rcEd.steps[i]]=[rcEd.steps[i],rcEd.steps[i-1]];redraw()});
+ on("[data-rcphdel]",b=>b.onclick=()=>{rcCollect();rcEd.photos.splice(+b.dataset.rcphdel,1);redraw()});
+ on("[data-rcspdel]",b=>b.onclick=()=>{rcCollect();rcEd.steps[+b.dataset.rcspdel].photo_url=null;redraw()});
+ $("rc-ph").onchange=async ev=>{const e=rcEd;for(const f of [...ev.target.files]){const u=await rcUpload(f);if(u)e.photos.push(u)}if(rcEd===e&&$("rcbox")){rcCollect();redraw()}};
+ on("[data-rcsp]",inp=>inp.onchange=async ev=>{const e=rcEd,x=e.steps[+inp.dataset.rcsp],f=ev.target.files[0];if(!f)return;const u=await rcUpload(f);if(u)x.photo_url=u;if(rcEd===e&&$("rcbox")){rcCollect();redraw()}});
+ const save=async draft=>{
+  rcCollect();const label=rcEd.label.trim();if(!label){toast("料理の名前を入れてください",true);$("rc-label").focus();return}
+  if(rcEd.video.trim()&&!/^https:\/\//.test(rcEd.video.trim())){toast("動画のアドレスは https:// で始まるものを入れてください",true);return}
+  const bs=[$("rc-save"),$("rc-draft")].filter(Boolean);bs.forEach(b=>b.disabled=true);
+  const {data,error}=await sb.from("manual_items").update({label,content:rcContent(rcEd),is_draft:draft,...(manualFullAdmin()?{store_id:rcEd.store||null}:{}),updated_by:me.id,updated_at:new Date().toISOString()}).eq("id",m.id).select("id");
+  bs.forEach(b=>b.disabled=false);
+  if(error||!(data||[]).length){toast("保存できませんでした"+(error?": "+error.message:"（直す権限がありません）"),true);return}
+  toast(draft?"下書きで保存しました":"保存しました。お店の iPad にも出ます");mvViewId=m.id;close();
+ };
+ $("rc-save").onclick=()=>save(false);if($("rc-draft"))$("rc-draft").onclick=()=>save(true);
+ $("rc-off").onclick=async()=>{if(!confirm("この商品マニュアルを消します。お店の iPad からも消えます。よろしいですか？"))return;
+  const {error}=await sb.from("manual_items").update({is_active:false,updated_by:me.id,updated_at:new Date().toISOString()}).eq("id",m.id);
+  if(error){toast("消せませんでした: "+error.message,true);return}toast("消しました");mvViewId=null;close()};
+}
+async function rcListHtml(){
+ const canEdit=manualCanEditAny();
+ let q=sb.from("manual_items").select("*").eq("category",RCP).eq("is_active",true).eq("hq_only",false);
+ if(!canEdit)q=q.eq("is_draft",false);
+ q=mvStore==="COMMON"||mvStore==="HQ"?q.is("store_id",null):q.or(`store_id.is.null,store_id.eq.${mvStore}`);
+ const {data,error}=await q.order("sort_order").order("label");
+ if(error)return `<div class="alert">読み込みエラー: ${esc(error.message)}</div>`;
+ const list=(data||[]).filter(m=>!m.is_draft||rcCanEdit(m));
+ let h=`<input type="text" id="rcq" inputmode="search" placeholder="料理名・材料でさがす" value="${esc(mvQ)}" style="margin:0">`;
+ if(canEdit)h+=rcNew?`<div class="card rced" style="margin-top:12px"><label class="t" for="rc-nl" style="margin-top:0">料理の名前</label><input type="text" id="rc-nl" maxlength="80" style="margin:0">
+  <label class="t" for="rc-ns">使うお店</label><select class="inp" id="rc-ns" style="margin:0">${manualFullAdmin()?`<option value="">全店共通</option>`:""}${(manualFullAdmin()?stores:(me.stores||[])).map(s=>`<option value="${s.id}"${!manualFullAdmin()&&s.id===mvStore?" selected":""}>${esc(s.name)}</option>`).join("")}</select>
+  <button class="btn" id="rc-go" style="margin-top:14px">次へ</button><button class="btn sm sub" id="rc-nx">やめる</button></div>`
+  :`<button class="btn sub" id="rc-new" style="margin-top:12px">商品マニュアルを作る</button>`;
+ if(!list.length)return h+`<p class="muted" style="margin-top:16px;font-size:14px">商品マニュアルはまだありません。</p>`;
+ return h+`<div class="rcgrid">${list.map(m=>{const u=rcPhoto(m);return `<div data-mvopen="${m.id}" data-w="${esc([m.label,...(m.content||[]).filter(b=>b.type==="ingredients").flatMap(b=>(b.items||[]).map(x=>x.name))].join(" "))}"><span class="pic">${u?`<img src="${esc(u)}" alt="" loading="lazy">`:"写真なし"}</span>${esc(m.label)}${m.is_draft?`<small>下書き（お店には出ていません）</small>`:canEdit?`<small>${esc(rcScope(m))}</small>`:""}</div>`}).join("")}</div>`;
+}
+const rcKey=t=>String(t||"").normalize("NFKC").toLowerCase().replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).replace(/\s+/g,"");
+function rcBindList(){
+ const find=()=>{mvQ=$("rcq").value;const w=rcKey(mvQ);document.querySelectorAll(".rcgrid [data-w]").forEach(e=>{e.style.display=!w||rcKey(e.dataset.w).includes(w)?"":"none"})};
+ if($("rcq")){$("rcq").oninput=find;if(mvQ)find()}
+ if($("rc-new"))$("rc-new").onclick=()=>{rcNew=true;render()};
+ if($("rc-nx"))$("rc-nx").onclick=()=>{rcNew=false;render()};
+ if($("rc-go"))$("rc-go").onclick=async()=>{
+  const label=$("rc-nl").value.trim();if(!label){toast("料理の名前を入れてください",true);return}
+  $("rc-go").disabled=true;
+  const {data,error}=await sb.from("manual_items").insert({label,url:null,icon:"📄",category:RCP,store_id:$("rc-ns").value||null,hq_only:false,is_draft:true,updated_by:me.id}).select().single();
+  if(error){$("rc-go").disabled=false;toast("作れませんでした: "+error.message,true);return}
+  rcNew=false;mvEditId=data.id;rcEd=null;manualItems=null;render();
+ };
+ document.querySelectorAll("[data-mvtab]").forEach(e=>e.onclick=()=>{mvTab=e.dataset.mvtab;mvQ="";rcNew=false;render()});
+ if($("rc-edit"))$("rc-edit").onclick=()=>{mvEditId=$("rc-edit").dataset.id;rcEd=null;render()};
+ if($("rcbox")){const m=(manualItems||[]).find(x=>x.id===mvEditId);if(m)rcBindEditor(m)}
+}
 async function manualsView(){
  const canEdit=manualCanEditAny();
  // v2.6.61 本文（部品）の編集中・プレビュー中は、そちらの画面を優先して出す
  if(canEdit&&mvEditId){
   if(manualItems===null){const {data}=await sb.from("manual_items").select("*").order("store_id",{ascending:true,nullsFirst:true}).order("sort_order").order("created_at");manualItems=data||[]}
+  const rm=(manualItems||[]).find(x=>x.id===mvEditId);
+  if(rm&&rm.category===RCP)return `<div id="rcbox">${rcEditorHtml(rm)}</div>`;
   return manualBlockEditorHtml();
  }
  const fullAdmin=manualFullAdmin();
@@ -3009,9 +3167,17 @@ async function manualsView(){
  if(mvViewId){ // v2.6.61 本文（部品）を組んだマニュアルの閲覧
   const {data:item,error}=await sb.from("manual_items").select("*").eq("id",mvViewId).maybeSingle();
   if(error||!item)return `<span class="back" id="mvBack">← マニュアル一覧</span><div class="alert">読み込めませんでした</div>`;
+  if(item.category===RCP)return `<span class="back" id="mvBack">← 商品マニュアル</span>${recipeHtml(item)}${rcCanEdit(item)?`<button class="btn sub" id="rc-edit" data-id="${item.id}" style="margin-top:14px">直す</button>`:""}`;
   return manualViewerHtml(item);
  }
- let h=`<h2>📎 マニュアル</h2>`;
+ let h=`<h2>マニュアル</h2>`;
+ if(!mvTab){const {count}=await sb.from("manual_items").select("id",{count:"exact",head:true}).eq("category",RCP).eq("is_active",true);mvTab=count||new URLSearchParams(location.search).get("sub")==="food"?"food":"other"}
+ h+=`<div class="seg"><div data-mvtab="food" class="${mvTab==="food"?"on":""}">商品マニュアル</div><div data-mvtab="other" class="${mvTab==="other"?"on":""}">そのほか</div></div>`;
+ if(mvTab==="food"){
+  if(mvStore==="HQ")mvStore="COMMON";
+  if(pickable.length>1||fullAdmin)h+=`<select class="inp" id="mvstore" style="margin:0 0 10px" aria-label="お店">${pickable.map(s=>`<option value="${s.id}"${s.id===mvStore?" selected":""}>${esc(s.name)}</option>`).join("")}${fullAdmin?`<option value="COMMON"${mvStore==="COMMON"?" selected":""}>全店共通だけ</option>`:""}</select>`;
+  return h+(mvStore?await rcListHtml():`<p class="muted">所属店舗がありません。本部までお問い合わせください。</p>`);
+ }
  if(canEdit)h+=`<div class="card" style="padding:10px 12px;display:flex;justify-content:flex-end">
   <button class="btn sm ${mvAdminMode?"":"sub"}" id="mvadmin">${mvAdminMode?"✔ 編集を終了":"🛠 テンプレート編集"}</button></div>`;
  if(mvAdminMode){
@@ -3022,7 +3188,7 @@ async function manualsView(){
   <select class="inp" id="mvstore" style="margin:0">${pickable.map(s=>`<option value="${s.id}"${s.id===mvStore?" selected":""}>${esc(s.name)}</option>`).join("")}${fullAdmin?`<option value="COMMON"${mvStore==="COMMON"?" selected":""}>🏪 店舗共通</option><option value="HQ"${mvStore==="HQ"?" selected":""}>🏢 本部</option>`:""}</select></div>`;
  h+=`<div class="card" style="padding:10px 12px"><input type="text" id="mvq" value="${esc(mvQ)}" placeholder="🔍 マニュアルを名前・カテゴリで検索" style="margin:0"></div>`;
  if(!mvStore)return h+`<p class="muted" style="margin-top:14px">所属店舗がありません。本部までお問い合わせください。</p>`;
- let q=sb.from("manual_items").select("*").eq("is_active",true).eq("is_draft",false);
+ let q=sb.from("manual_items").select("*").eq("is_active",true).eq("is_draft",false).or(`category.is.null,category.neq.${RCP}`);
  if(mvStore==="HQ")q=q.eq("hq_only",true).is("store_id",null);
  else if(mvStore==="COMMON")q=q.eq("hq_only",false).is("store_id",null);
  else q=q.eq("hq_only",false).or(`store_id.is.null,store_id.eq.${mvStore}`);
@@ -3050,6 +3216,7 @@ async function manualsView(){
  return h;
 }
 function bindManualsPage(){
+ rcBindList();
  if($("mvstore"))$("mvstore").onchange=e=>{mvStore=e.target.value;render()};
  if($("mvq"))$("mvq").onkeydown=e=>{if(e.key==="Enter"){mvQ=$("mvq").value;render()}};
  if($("mvadmin"))$("mvadmin").onclick=()=>{mvAdminMode=!mvAdminMode;manualItems=null;render()};
@@ -12409,7 +12576,7 @@ const manualCatValue=(sel,newInp)=>sel&&sel.value==="__new__"?((newInp&&newInp.v
 function manualAdminHtml(){
  const fullAdmin=manualFullAdmin();
  const myStores=me.stores||[];
- const catList=[...new Set((manualItems||[]).map(m=>(m.category||"").trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ja"));
+ const catList=[...new Set((manualItems||[]).map(m=>(m.category||"").trim()).filter(c=>c&&c!==RCP))].sort((a,b)=>a.localeCompare(b,"ja"));
  let h=`<p class="muted" style="font-size:13px">入社登録が完了した方へのLINEと、下部ナビ「📎 マニュアル」タブの両方で使われる一覧です。<b>店舗ごと・店舗共通・本部専用</b>を分けて登録できます。<b>「完成」にするまでは、通常の一覧・入社案内には出ません。</b>${fullAdmin?"":"　※自分の所属店舗のぶんだけ編集できます"}</p>
   <div class="card"><h3>＋ 新しいマニュアルを追加</h3>
    <p class="muted" style="margin:0 0 2px">名前</p>
@@ -12432,7 +12599,7 @@ function manualAdminHtml(){
   ?[{key:"HQ",title:"🏢 本部専用"},{key:"COMMON",title:"🏪 店舗共通"}].concat(stores.map(s=>({key:s.id,title:"🏪 "+s.name})))
   :myStores.map(s=>({key:s.id,title:"🏪 "+s.name}));
  groups.forEach(g=>{
-  const its=(manualItems||[]).filter(m=>manualGroupKey(m)===g.key);
+  const its=(manualItems||[]).filter(m=>manualGroupKey(m)===g.key&&m.category!==RCP); // 商品マニュアルは専用の画面で直す
   if(!its.length)return;
   h+=`<div class="card"><h3>${esc(g.title)}</h3>`;
   its.forEach(m=>{

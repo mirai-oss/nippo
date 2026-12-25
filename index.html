@@ -123,9 +123,9 @@
   .rcp .ing span:last-child{flex:none;max-width:50%;text-align:right;font-weight:600}
   .rcp .how{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:14px 0;border-bottom:1px solid #e8e4dd;font-size:15px;line-height:1.75}
   .rcp .how b{font-size:18px;line-height:1.45}
-  .rcp .how p,.rcp .pt p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+  .rcp .how p,.rcp .pt{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
   .rcp .how img{grid-column:2;width:100%;border-radius:4px;cursor:zoom-in}
-  .rcp .pt{margin-top:20px;padding:10px 14px;border-left:3px solid #d98a1f;background:#faf8f4;font-size:15px;line-height:1.7}
+  .rcp .pt{padding-top:10px;font-size:15px;line-height:1.7}
   .rced label.t{display:block;font-size:13px;font-weight:600;margin:18px 0 4px}
   .rced .ln{display:flex;gap:6px;align-items:center;margin-bottom:6px}
   .rced .ln input{margin:0;min-width:0}
@@ -3035,8 +3035,8 @@ function recipeHtml(m){
  of("photo").forEach(b=>(b.urls||[]).forEach(u=>{h+=`<img class="big" src="${esc(u)}" data-lightbox="${esc(u)}" alt="">`}));
  of("ingredients").forEach(b=>{const l=(b.items||[]).filter(x=>x.name);if(l.length)h+=`<h3>材料${b.yield?`<span>${esc(b.yield)}</span>`:""}</h3>`+l.map(x=>`<div class="ing"><span>${esc(x.name)}</span><span>${esc(x.qty||"")}</span></div>`).join("")});
  const st=of("steps").flatMap(b=>b.items||[]).filter(x=>x.text||x.photo_url);
- if(st.length)h+=`<h3>作り方</h3>`+st.map((x,i)=>`<div class="how"><b>${i+1}</b><p>${esc(x.text||"")}</p>${x.photo_url?`<img src="${esc(x.photo_url)}" data-lightbox="${esc(x.photo_url)}" alt="">`:""}</div>`).join("");
- c.filter(b=>b.type==="text"||b.type==="heading").forEach(b=>{if((b.text||"").trim())h+=b.role==="point"?`<div class="pt"><b>盛り付け・注意</b><p>${esc(b.text)}</p></div>`:b.type==="heading"?`<h3>${esc(b.text)}</h3>`:`<p style="white-space:pre-wrap">${esc(b.text)}</p>`});
+ [["仕込み",st.filter(x=>x.prep)],["作り方",st.filter(x=>!x.prep)]].forEach(([t,l])=>{if(l.length)h+=`<h3>${t}</h3>`+l.map((x,i)=>`<div class="how"><b>${i+1}</b><p>${esc(x.text||"")}</p>${x.photo_url?`<img src="${esc(x.photo_url)}" data-lightbox="${esc(x.photo_url)}" alt="">`:""}</div>`).join("")});
+ c.filter(b=>b.type==="text"||b.type==="heading").forEach(b=>{if((b.text||"").trim())h+=b.role==="point"?`<h3>盛り付け・注意</h3><p class="pt">${esc(b.text)}</p>`:b.type==="heading"?`<h3>${esc(b.text)}</h3>`:`<p style="white-space:pre-wrap">${esc(b.text)}</p>`});
  of("video").forEach(b=>{if(/^https:\/\//.test(b.url||""))h+=`<p style="margin-top:16px"><a href="${esc(b.url)}" target="_blank" rel="noopener">動画を見る</a></p>`});
  if(!c.length)h+=`<p class="muted">まだ中身がありません</p>`;
  return h+`</div>`;
@@ -3045,11 +3045,11 @@ function rcLoad(m){ // 保存してある部品 → 入力欄の形
  const c=m.content||[],one=(t,f)=>c.find(b=>b.type===t&&(!f||f(b)));
  const ing=one("ingredients")||{},pt=one("text",b=>b.role==="point"),v=one("video");
  return {label:m.label||"",store:m.store_id||"",photos:c.filter(b=>b.type==="photo").flatMap(b=>b.urls||[]),yield:ing.yield||"",ing:(ing.items||[]).map(x=>({name:x.name||"",qty:x.qty||""})),
-  steps:c.filter(b=>b.type==="steps").flatMap(b=>b.items||[]).map(x=>({text:x.text||"",photo_url:x.photo_url||null})),point:pt?pt.text||"":"",video:v?v.url||"":"",
+  steps:c.filter(b=>b.type==="steps").flatMap(b=>b.items||[]).map(x=>({text:x.text||"",photo_url:x.photo_url||null,prep:!!x.prep})),point:pt?pt.text||"":"",video:v?v.url||"":"",
   rest:c.filter(b=>(b.type==="text"||b.type==="heading")&&b.role!=="point")};
 }
 function rcContent(e){
- const ing=e.ing.filter(x=>x.name.trim()).map(x=>({name:x.name.trim(),qty:x.qty.trim()})),st=e.steps.filter(x=>x.text.trim()||x.photo_url).map(x=>({text:x.text.trim(),...(x.photo_url?{photo_url:x.photo_url}:{})}));
+ const ing=e.ing.filter(x=>x.name.trim()).map(x=>({name:x.name.trim(),qty:x.qty.trim()})),st=e.steps.filter(x=>x.text.trim()||x.photo_url).map(x=>({text:x.text.trim(),...(x.photo_url?{photo_url:x.photo_url}:{}),...(x.prep?{prep:true}:{})}));
  return [...(e.photos.length?[{type:"photo",urls:e.photos}]:[]),...(ing.length?[{type:"ingredients",yield:e.yield.trim(),items:ing}]:[]),...(st.length?[{type:"steps",items:st}]:[]),
   ...(e.point.trim()?[{type:"text",role:"point",text:e.point.trim()}]:[]),...e.rest,...(e.video.trim()?[{type:"video",url:e.video.trim()}]:[])];
 }
@@ -3057,10 +3057,10 @@ function rcCollect(){ // 入力中の文字を rcEd に移す（描き直す前�
  const v=id=>$(id)?$(id).value:"";
  if(!rcEd||!$("rc-label"))return;
  Object.assign(rcEd,{label:v("rc-label"),yield:v("rc-yield"),point:v("rc-point"),video:v("rc-video")});if($("rc-store"))rcEd.store=v("rc-store");
- rcEd.ing.forEach((x,i)=>{x.name=v("rc-in"+i);x.qty=v("rc-iq"+i)});rcEd.steps.forEach((x,i)=>{x.text=v("rc-st"+i)});
+ rcEd.ing.forEach((x,i)=>{x.name=v("rc-in"+i);x.qty=v("rc-iq"+i)});rcEd.steps.forEach((x,i)=>{x.text=v("rc-st"+i);x.prep=!!$("rc-sp"+i)?.checked});
 }
 function rcEditorHtml(m){
- if(!rcEd){rcEd=rcLoad(m);if(!rcEd.ing.length)rcEd.ing=[{name:"",qty:""},{name:"",qty:""},{name:"",qty:""}];if(!rcEd.steps.length)rcEd.steps=[{text:"",photo_url:null}];rcEdWas=JSON.stringify(rcEd)}
+ if(!rcEd){rcEd=rcLoad(m);if(!rcEd.ing.length)rcEd.ing=[{name:"",qty:""},{name:"",qty:""},{name:"",qty:""}];if(!rcEd.steps.length)rcEd.steps=[{text:"",photo_url:null,prep:false}];rcEdWas=JSON.stringify(rcEd)}
  const e=rcEd;
  return `<span class="back" id="rc-back">← 商品マニュアルへ戻る</span>
  <div class="rced card"><b style="font-size:16px">${m.is_draft?"商品マニュアルを作る":"商品マニュアルを直す"}</b>
@@ -3074,7 +3074,7 @@ function rcEditorHtml(m){
  ${e.ing.map((x,i)=>`<div class="ln"><input class="n" type="text" id="rc-in${i}" maxlength="80" value="${esc(x.name)}" placeholder="材料" aria-label="材料 ${i+1}"><input class="a" type="text" id="rc-iq${i}" maxlength="40" value="${esc(x.qty)}" placeholder="量" aria-label="量 ${i+1}"><button class="rm" type="button" data-rcidel="${i}" aria-label="この材料を消す">×</button></div>`).join("")}
  <button class="btn sm sub" type="button" id="rc-iadd" style="margin:2px 0 0">材料を足す</button>
  <label class="t">作り方</label>
- ${e.steps.map((x,i)=>`<div class="st"><div class="ln"><b style="flex:1">${i+1}</b>${i?`<button class="rm" type="button" data-rcup="${i}" aria-label="上へ">↑</button>`:""}<button class="rm" type="button" data-rcsdel="${i}" aria-label="この手順を消す">×</button></div>
+ ${e.steps.map((x,i)=>`<div class="st"><div class="ln"><b>${i+1}</b><label style="flex:1;margin:0 0 0 10px;font-size:14px"><input type="checkbox" id="rc-sp${i}"${x.prep?" checked":""} style="width:auto;margin:0 6px 0 0">仕込み（開店前にやること）</label>${i?`<button class="rm" type="button" data-rcup="${i}" aria-label="上へ">↑</button>`:""}<button class="rm" type="button" data-rcsdel="${i}" aria-label="この手順を消す">×</button></div>
   <textarea id="rc-st${i}" rows="3" maxlength="1000" placeholder="1つの動作ずつ書く" aria-label="手順 ${i+1}">${esc(x.text)}</textarea>
   ${x.photo_url?`<div class="photo-grid"><div class="ph"><img src="${esc(x.photo_url)}" alt=""><span class="del" data-rcspdel="${i}">×</span></div></div>`:`<label class="btn sm sub" style="display:inline-block;margin-top:6px"><span>写真を付ける</span><input type="file" accept="image/*" data-rcsp="${i}" style="display:none"></label>`}</div>`).join("")}
  <button class="btn sm sub" type="button" id="rc-sadd" style="margin:0">手順を足す</button>
